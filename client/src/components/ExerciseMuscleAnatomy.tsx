@@ -28,10 +28,12 @@ export function ExerciseMuscleLegend({
   anatomy,
   compact = false,
   locations = false,
+  tone = "map",
 }: {
   anatomy: ExerciseAnatomy;
   compact?: boolean;
   locations?: boolean;
+  tone?: "map" | "3d";
 }) {
   const { i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
@@ -51,8 +53,8 @@ export function ExerciseMuscleLegend({
               aria-hidden="true"
               className="h-3 w-3 shrink-0 rounded-sm border-2"
               style={{
-                background: MUSCLE_ROLE_COLORS[role],
-                borderColor: MUSCLE_ROLE_STROKES[role],
+                background: tone === "3d" ? (role === "primary" ? "#ef4444" : "#14b8a6") : MUSCLE_ROLE_COLORS[role],
+                borderColor: tone === "3d" ? (role === "primary" ? "#991b1b" : "#115e59") : MUSCLE_ROLE_STROKES[role],
                 borderStyle: role === "primary" ? "solid" : "dashed",
               }}
             />
@@ -72,7 +74,7 @@ export function ExerciseMuscleLegend({
                 className={cn(
                   "min-w-0 rounded-lg border px-2.5 py-1",
                   role === "primary"
-                    ? "border-amber-300/60 bg-amber-50 text-amber-950 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-100"
+                    ? tone === "3d" ? "border-red-300/60 bg-red-50 text-red-950 dark:border-red-700/50 dark:bg-red-950/40 dark:text-red-100" : "border-amber-300/60 bg-amber-50 text-amber-950 dark:border-amber-700/50 dark:bg-amber-950/40 dark:text-amber-100"
                     : "border-dashed border-teal-300/60 bg-teal-50 text-teal-950 dark:border-teal-700/50 dark:bg-teal-950/40 dark:text-teal-100",
                   locations && "w-full"
                 )}

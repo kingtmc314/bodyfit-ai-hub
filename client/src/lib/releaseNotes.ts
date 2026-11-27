@@ -36,6 +36,17 @@ export type FeatureHistory = {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "3.20.0", status: "released",
+    title: "圖庫與動畫：灰白立體肌肉人體",
+    summary: "圖庫和詳細動畫共用原創立體肌肉人體與匹配器械；縮圖保持無文字，詳細動畫以紅色／青綠區分主力及輔助肌群。",
+    changes: {
+      added: ["有肌肉輪廓及光影的立體動作人像", "详细動畫的前／後／立體視角與拖動旋轉"],
+      removed: [],
+      improved: ["同一人體和器械用於圖庫靜態縮圖及詳細往返動畫", "共用縮圖渲染器與快取，避免每張卡片建立 WebGL 或動畫"],
+      revised: ["紅色主要、青綠輔助僅表示定性肌群角色，並非實測活化", "WebGL 不可用時保留原有 SVG；未知動作不借用其他器械", "不修改健身紀錄、其他健康資料、香港日期或熱量算法"],
+    },
+  },
+  {
     version: "3.19.1", status: "released",
     title: "動作小圖：只顯示器械與動作",
     summary: "修正健身動作小圖被文字遮擋；小圖只保留器械與做動作的人像，詳細動畫及肌群說明維持不變。",
@@ -816,9 +827,13 @@ export const FEATURE_HISTORY: readonly FeatureHistory[] = [
     status: "released",
     summary:
       "六組已核實動作選項整合、完整逐動作歷史與負重時間序列／AI、主力及輔助肌群參與、肌肉形狀動畫與 3D；保留 Volume 耗能、分店器械及全部原紀錄。",
-    lastRevisedVersion: "3.19.1",
-    lastRevisedDateHK: "2026年11月18日（香港）",
+    lastRevisedVersion: "3.20.0",
+    lastRevisedDateHK: "2026年11月28日（香港）",
     history: [
+      {
+        version: "3.20.0", dateHK: "2026年11月28日",
+        description: "圖庫及詳細動畫共用灰白立體肌肉人體和匹配器械；縮圖無文字，詳細動畫紅色主要／青綠輔助，支援前後視角、拖動旋轉及原有播放控制。WebGL 不可用時保留安全 SVG；全部健康紀錄不修改。",
+      },
       {
         version: "3.19.1", dateHK: "2026年11月18日",
         description: "動作小圖只保留器械與動作人像，移除文字／圖例／肌肉覆蓋，固定比例避免手機縮圖被遮擋；詳細動畫及所有健身紀錄不變。",

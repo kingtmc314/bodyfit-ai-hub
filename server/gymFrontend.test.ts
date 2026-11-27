@@ -495,7 +495,7 @@ describe("Workout studio readable movement and rest controls", () => {
       expect(source).not.toContain("不複製、嵌入或以其他動畫代替");
     }
     const library = readFileSync(paths[0], "utf8");
-    expect(library).toContain("免費通用簡化動畫");
+    expect(library).toContain("灰白立體肌肉人體和通用器械");
     expect(library).toContain("不使用付費素材");
     expect(library).toContain("個支援簡化動畫");
   });

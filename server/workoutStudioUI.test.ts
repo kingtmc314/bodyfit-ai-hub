@@ -357,8 +357,8 @@ describe("workout studio DOM contracts", () => {
       document.querySelector('[data-testid="exercise-detail"]')?.textContent
     ).toBe("Dumbbell Fly");
     expect(mocks.mutations.addSet).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("免費通用簡化動畫");
-    expect(document.body.textContent).toContain("未支援動作仍保留肌群與說明");
+    expect(document.body.textContent).toContain("灰白立體肌肉人體和通用器械");
+    expect(document.body.textContent).toContain("未支援動作不借用其他器械");
     await select('[aria-label="篩選器材"]', "Barbell");
     expect(
       document.querySelector('button[aria-label="肌群與步驟 Bench Press"]')

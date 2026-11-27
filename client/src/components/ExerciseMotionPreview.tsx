@@ -24,6 +24,7 @@ import {
   MUSCLE_ROLE_COLORS,
   MUSCLE_ROLE_STROKES,
 } from "@/components/ExerciseMuscleAnatomy";
+import ExerciseAnatomyView, { ExerciseAnatomyThumbnail, type AnatomyView } from "@/components/ExerciseAnatomyView";
 
 export interface ExerciseMotionPreviewProps {
   exercise: { name: string; muscleGroup?: string; equipment?: string };
@@ -306,6 +307,9 @@ function MotionPlayer({
   const [playing, setPlaying] = useState(
     () => autoplay && !compact && !reducedMotion()
   );
+  const [anatomyZoom, setAnatomyZoom] = useState(1);
+  const [anatomyReady, setAnatomyReady] = useState(false);
+  const [anatomyView, setAnatomyView] = useState<AnatomyView>("three-quarter");
   const [speed, setSpeed] = useState(1);
   const [visible, setVisible] = useState(
     () => typeof document === "undefined" || !document.hidden
@@ -391,6 +395,7 @@ function MotionPlayer({
         )}
         style={{ aspectRatio: "320 / 265" }}
       >
+        <ExerciseAnatomyThumbnail spec={spec} zh={zh}>
         <MotionSvg
           spec={spec}
           pose={getMotionPose(spec.id, 0)}
@@ -398,6 +403,7 @@ function MotionPlayer({
           zh={zh}
           showMuscles={false}
         />
+        </ExerciseAnatomyThumbnail>
       </div>
     );
   }
@@ -407,7 +413,7 @@ function MotionPlayer({
   });
   return (
     <section
-      data-exercise-motion="svg"
+      data-exercise-motion={anatomyReady ? "3d" : "svg"}
       data-motion-id={spec.id}
       data-motion-phase={phase.toFixed(4)}
       data-motion-playing={playing}
@@ -417,25 +423,34 @@ function MotionPlayer({
       )}
     >
       <div className="flex flex-wrap items-center justify-between gap-1 bg-[#f6f8fc] px-3 pt-3 text-xs">
-        <span className="font-semibold text-blue-700">{label}</span>
+        <span className="font-semibold text-blue-700">{anatomyReady ? (zh ? "立體解剖動作" : "3D anatomical motion") : label}</span>
         <span className="text-slate-600">{zh ? spec.nameZh : spec.name}</span>
       </div>
       <div
         ref={surface}
         className="h-[260px] w-full bg-[#f6f8fc] sm:h-[340px] lg:h-[380px]"
       >
+        <ExerciseAnatomyView spec={spec} pose={getMotionPose(spec.id, phase)} phase={phase} view={anatomyView} zoom={anatomyZoom} zh={zh} onReady={setAnatomyReady}>
         <MotionSvg
           spec={spec}
           pose={getMotionPose(spec.id, phase)}
           phase={phase}
           zh={zh}
         />
+        </ExerciseAnatomyView>
       </div>
       <div className="space-y-3 p-3 sm:p-4">
+        {anatomyReady && <div className="flex flex-wrap items-center gap-2" aria-label={zh ? "3D 視角" : "3D views"}>
+          {(["three-quarter", "front", "back"] as AnatomyView[]).map(view => <button type="button" key={view} aria-pressed={anatomyView === view} onClick={() => setAnatomyView(view)} className="min-h-11 rounded-xl border border-border bg-muted/40 px-3 text-xs font-medium aria-pressed:bg-slate-900 aria-pressed:text-white">
+            {view === "front" ? (zh ? "前面" : "Front") : view === "back" ? (zh ? "後面" : "Back") : (zh ? "立體視角" : "3/4 view")}
+          </button>)}
+          <button type="button" aria-pressed={anatomyZoom > 1} onClick={() => setAnatomyZoom(value => value > 1 ? 1 : 1.6)} className="min-h-11 rounded-xl border border-border bg-muted/40 px-3 text-xs font-medium aria-pressed:bg-slate-900 aria-pressed:text-white">{zh ? "肌肉特寫" : "Muscle close-up"}</button>
+          <span className="text-[10px] text-muted-foreground">{zh ? "左右拖動人體查看；上下滑動仍可捲頁" : "Drag horizontally to inspect; scroll vertically as usual"}</span>
+        </div>}
         <div className="rounded-xl border border-border/50 bg-muted/20 p-3">
-          <ExerciseMuscleLegend anatomy={anatomy} compact />
+          <ExerciseMuscleLegend anatomy={anatomy} compact tone={anatomyReady ? "3d" : "map"} />
           <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
-            {zh
+            {anatomyReady ? (zh ? "紅色＝主要；青綠＝輔助；灰白＝未標示的表層肌肉。肌肉隨動作移動，背側肌肉請切換後面查看；深層區域為示意露出，非精確解剖邊界。顏色不代表出力多少。" : "Red = primary; teal = secondary; gray-white = unhighlighted surface muscles. Muscles follow the motion; use Back to inspect posterior muscles. Deep regions are exposed schematically, not exact anatomical boundaries; colors do not quantify effort.") : zh
               ? "實線＝主要；虛線＝輔助。肌肉輪廓隨關節移動；背側／深層位置為示意透視，非精確解剖邊界。主要與輔助肌群在受控回程亦有參與，顏色不代表出力多少。"
               : "Solid outline = primary; dashed outline = secondary. Muscle contours follow the joints; posterior/deep regions are schematic cutaways, not exact anatomical boundaries. Both roles also participate during the controlled return; colors do not quantify effort."}
           </p>

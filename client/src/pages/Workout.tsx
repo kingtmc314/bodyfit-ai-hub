@@ -3358,8 +3358,8 @@ export default function Workout() {
                   </summary>
                   <p className="mt-1 text-xs leading-5 text-muted-foreground">
                     {isZh
-                      ? "先找器材，再選肌群。支援動作提供免費通用簡化動畫，非 Gymwork 原作，不使用付費素材；不保證符合每款品牌器械的結構或軌跡。點選動作可查看訓練紀錄、動畫與技巧。未支援動作仍保留肌群與說明。"
-                      : "Filter by equipment and muscle. Supported movements include free generic simplified animations, not Gymwork originals or paid assets. They may not match every branded machine's structure or path. Select a static thumbnail to view the animation, muscles and steps here; unsupported movements retain their muscles and instructions."}
+                      ? "先找器材，再選肌群。支援動作的圖庫與動畫共用灰白立體肌肉人體和通用器械；詳細動畫以紅色／青綠區分主力與輔助，並非實測活化。非 Gymwork 原作，不使用付費素材；器械不代表特定品牌。WebGL 不可用時保留簡化 SVG。點選動作可查看原有訓練紀錄、動畫與技巧；未支援動作不借用其他器械。"
+                      : "The library and supported animations share a gray-white muscular 3D human and generic apparatus. Red/teal in detail indicates primary/secondary roles, not measured activation. Original illustrations, not Gymwork originals or paid assets; machines are not brand replicas. SVG remains available without WebGL. Select a movement for saved history, animation and technique; unsupported movements never use a substitute machine."}
                   </p>
                 </details>
                 <div className="mt-3 grid grid-cols-2 gap-2">
