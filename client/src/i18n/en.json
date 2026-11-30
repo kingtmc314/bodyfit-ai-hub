@@ -462,6 +462,12 @@
     "training_plan_empty": "Select a goal race (optional), set your target finish time, choose plan duration, then click Generate Plan",
     "no_runs_for_shoe": "No runs recorded for this shoe",
     "run_history": "Run History",
+    "sort_date_desc": "Date (Newest)",
+    "sort_date_asc": "Date (Oldest)",
+    "sort_distance": "Distance (Longest)",
+    "sort_pace": "Pace (Fastest)",
+    "sort_hr": "Heart Rate (Lowest)",
+    "confirm_delete_race_msg": "Delete this race? This action cannot be undone.",
     "close": "Close"
   },
   "import": {
@@ -649,6 +655,7 @@
     "no_records": "No records found",
     "items": "items",
     "all_status": "All Status",
+    "all_types": "All running types",
     "all_categories": "All Categories",
     "optional_notes": "Optional notes...",
     "fill_required": "Please fill in required fields",

@@ -36,6 +36,17 @@ export type FeatureHistory = {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "3.21.0", status: "released",
+    title: "跑步 Studio：全歷史互動分析與新版紀錄介面",
+    summary: "重整整個跑步工作室，以完整歷史疊加指標、直接選取圖表範圍；紀錄卡、詳情、跑鞋、比賽及匯入流程更清晰。",
+    changes: {
+      added: ["香港日期／類型／路線／跑鞋／數值共享篩選，月份與分佈點選及圖內範圍選取", "多指標獨立座標軸；三項以上明確0–100正規化趨勢，提示保留原始單位", "FIT 時间／距離切換、指標疊加與全樣本分段統計", "手機紀錄卡、桌面表格、完整詳情與跑步 PB 節省秒數比較"],
+      removed: ["固定最近20次、不能交叉篩選的舊趨勢限制"],
+      improved: ["完整歷史輕量游標分頁、單次原始 FIT 按需載入", "統一頁首、摘要入口、七個功能導航和分組手動／Garmin匯入流程", "跑鞋依日期狀態判定，記錄選鞋排除退休鞋"],
+      revised: ["缺失數據不補0，配速正確四捨五入；平均與正規化口徑清楚標示", "保留Supabase紀錄、原始路線、匯入匹配、Sheets現有同步、AI與能量／恢復模型；不執行回填或健康寫入"],
+    },
+  },
+  {
     version: "3.20.0", status: "released",
     title: "圖庫與動畫：灰白立體肌肉人體",
     summary: "圖庫和詳細動畫共用原創立體肌肉人體與匹配器械；縮圖保持無文字，詳細動畫以紅色／青綠區分主力及輔助肌群。",
@@ -720,9 +731,10 @@ export const FEATURE_HISTORY: readonly FeatureHistory[] = [
     status: "released",
     summary:
       "保存跑步、賽事、路線類型、GPS、坡度與時間序列，並可瀏覽完整歷史。",
-    lastRevisedVersion: "3.15.7",
-    lastRevisedDateHK: "2026年11月3日（香港）",
+    lastRevisedVersion: "3.21.0",
+    lastRevisedDateHK: "2026年11月30日（香港）",
     history: [
+      { version: "3.21.0", dateHK: "2026年11月30日", description: "全頁跑步Studio、完整歷史互動多指標、共享圖表篩選及紀錄詳情；保留全部原始紀錄及既有功能。" },
       {
         version: "3.14.2",
         dateHK: "2026年11月1日",
@@ -757,9 +769,10 @@ export const FEATURE_HISTORY: readonly FeatureHistory[] = [
     status: "released",
     summary:
       "從連續截圖或原始活動檔核對後匯入，保留可用的逐秒表現、GPS 與海拔資料。",
-    lastRevisedVersion: "3.17.3",
-    lastRevisedDateHK: "2026年11月15日（香港）",
+    lastRevisedVersion: "3.21.0",
+    lastRevisedDateHK: "2026年11月30日（香港）",
     history: [
+      { version: "3.21.0", dateHK: "2026年11月30日", description: "逐秒曲線新增多指標、時間／距離切換及全樣本範圍統計；完整原始路線與安全匯入流程不變。" },
       {
         version: "3.17.3",
         dateHK: "2026年11月15日",

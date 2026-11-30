@@ -1071,6 +1071,37 @@ function registerStorageProxy(app2) {
   });
 }
 
+// server/runningAnalyticsRepository.ts
+import { sql as sql2 } from "drizzle-orm";
+function rowsOf(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object" && "rows" in value && Array.isArray(value.rows)) return value.rows;
+  return [];
+}
+async function readRunningAnalyticsPage(db, input) {
+  if (input.cursor && input.cursor.afterId > input.cursor.maxId) throw new Error("Invalid running history cursor");
+  const countRows = rowsOf(await db.execute(input.cursor ? sql2`SELECT COUNT(*)::int AS total FROM running_logs WHERE id <= ${input.cursor.maxId} LIMIT 1` : sql2`SELECT COUNT(*)::int AS total, COALESCE(MAX(id), 0)::bigint AS max_id FROM running_logs LIMIT 1`));
+  const total = Number(countRows[0]?.total ?? 0);
+  const maxId = input.cursor?.maxId ?? Number(countRows[0]?.max_id ?? 0);
+  const afterId = input.cursor?.afterId ?? 0;
+  const rows = rowsOf(await db.execute(sql2`
+    SELECT id, date, running_type, route_type, running_shoes, shoes_id,
+           distance_km, hour, minutes, second, average_pace, best_pace,
+           average_heart_rate, maximum_heart_rate, average_cadence, max_cadence,
+           avg_stride_length_m, avg_vertical_ratio, vertical_oscillation_cm,
+           avg_ground_contact_time_ms, calories, temperature, humidity, wind_speed,
+           apparent_temp, precipitation, weather_code, weather_condition,
+           weather_location, weather_observed_at, weather_source, notes,
+           CASE WHEN jsonb_typeof(time_series::jsonb) = 'array'
+                THEN jsonb_array_length(time_series::jsonb) ELSE 0 END AS time_series_sample_count
+    FROM running_logs WHERE id > ${afterId} AND id <= ${maxId}
+    ORDER BY id ASC LIMIT ${input.pageSize}
+  `));
+  const lastId = Number(rows.at(-1)?.id ?? afterId);
+  const nextCursor = rows.length === input.pageSize && lastId < maxId ? { afterId: lastId, maxId } : void 0;
+  return { rows, total, nextCursor, snapshotMaxId: maxId };
+}
+
 // server/_core/systemRouter.ts
 import { z } from "zod";
 
@@ -1217,7 +1248,7 @@ var systemRouter = router({
 
 // server/routers.ts
 import { z as z7 } from "zod";
-import { eq as eq5, and as and4, desc as desc2, gte as gte2, like, or as or3, sql as sql9, inArray as inArray2 } from "drizzle-orm";
+import { eq as eq5, and as and4, desc as desc2, gte as gte2, like, or as or3, sql as sql10, inArray as inArray2 } from "drizzle-orm";
 
 // server/_core/llm.ts
 var ensureArray = (value) => Array.isArray(value) ? value : [value];
@@ -2832,7 +2863,7 @@ function parseGarminRawFile(buffer, filename) {
 // server/garminDirectSave.ts
 import { createHash } from "node:crypto";
 import { TRPCError as TRPCError3 } from "@trpc/server";
-import { sql as sql2 } from "drizzle-orm";
+import { sql as sql3 } from "drizzle-orm";
 
 // server/runningGpsWeather.ts
 import { performance } from "node:perf_hooks";
@@ -3337,7 +3368,7 @@ var SUMMARY_COLUMNS = {
   weatherSource: "weather_source",
   notes: "notes"
 };
-var ROW_COLUMNS = sql2.raw(`id, ${Object.values(SUMMARY_COLUMNS).map((column) => column === "date" ? "date::text AS date" : column).join(", ")}, garmin_details, laps, time_series`);
+var ROW_COLUMNS = sql3.raw(`id, ${Object.values(SUMMARY_COLUMNS).map((column) => column === "date" ? "date::text AS date" : column).join(", ")}, garmin_details, laps, time_series`);
 var INTEGER_FIELDS = /* @__PURE__ */ new Set(["hour", "minutes", "second", "averageHeartRate", "maximumHeartRate", "calories", "weatherCode"]);
 var TEXT_FIELDS = /* @__PURE__ */ new Set(["date", "runningType", "routeType", "runningShoes", "averagePace", "bestPace", "weatherCondition", "weatherLocation", "weatherObservedAt", "weatherSource", "notes"]);
 var AMBIGUOUS_MATCH = "\u540C\u65E5\u6709\u591A\u7B46\u76F8\u8FD1\u8DD1\u6B65\u7D00\u9304\uFF0C\u7121\u6CD5\u5B89\u5168\u5224\u65B7\uFF1B\u8ACB\u958B\u555F\u8981\u9644\u52A0\u7684\u6B77\u53F2\u7D00\u9304\uFF0C\u6309\u300C\u7DE8\u8F2F\u300D\u5F8C\u91CD\u65B0\u4E0A\u8F09\u539F\u59CB\u6A94\u3002";
@@ -3470,9 +3501,9 @@ async function saveGarminImport(input) {
   const gpsWeather = await prepareGarminGpsWeather(preview);
   const result = await db.transaction(async (tx) => {
     const hashLock = BigInt.asIntN(64, BigInt(`0x${rawFileHash.slice(0, 16)}`)).toString();
-    await tx.execute(sql2`SELECT pg_advisory_xact_lock(${hashLock}::bigint)`);
-    await tx.execute(sql2`SELECT pg_advisory_xact_lock(hashtextextended(${`garmin-date:${summary.date}`}, 0))`);
-    const duplicates = rowsFrom(await tx.execute(sql2`
+    await tx.execute(sql3`SELECT pg_advisory_xact_lock(${hashLock}::bigint)`);
+    await tx.execute(sql3`SELECT pg_advisory_xact_lock(hashtextextended(${`garmin-date:${summary.date}`}, 0))`);
+    const duplicates = rowsFrom(await tx.execute(sql3`
       SELECT ${ROW_COLUMNS} FROM running_logs
       WHERE garmin_details->>'rawFileHash' = ${rawFileHash}
       ORDER BY id LIMIT 2 FOR UPDATE
@@ -3487,11 +3518,11 @@ async function saveGarminImport(input) {
     }
     let target;
     if (input.runningLogId !== void 0) {
-      target = rowsFrom(await tx.execute(sql2`SELECT ${ROW_COLUMNS} FROM running_logs WHERE id = ${input.runningLogId} LIMIT 1 FOR UPDATE`))[0];
+      target = rowsFrom(await tx.execute(sql3`SELECT ${ROW_COLUMNS} FROM running_logs WHERE id = ${input.runningLogId} LIMIT 1 FOR UPDATE`))[0];
       if (!target) throw new Error("\u627E\u4E0D\u5230\u8981\u9644\u52A0\u7684\u8DD1\u6B65\u7D00\u9304\uFF0C\u8ACB\u91CD\u65B0\u958B\u555F\u6B77\u53F2\u7D00\u9304\u3002");
       if (target.date !== summary.date) throw new Error(`\u539F\u59CB\u6A94\u7684\u9999\u6E2F\u6D3B\u52D5\u65E5\u671F\uFF08${summary.date}\uFF09\u8207\u6240\u9078\u7D00\u9304\uFF08${target.date}\uFF09\u4E0D\u7B26\uFF0C\u672A\u9644\u52A0\u6A94\u6848\uFF1B\u8ACB\u7DE8\u8F2F\u6B63\u78BA\u7684\u6B77\u53F2\u7D00\u9304\u3002`);
     } else {
-      const history = rowsFrom(await tx.execute(sql2`
+      const history = rowsFrom(await tx.execute(sql3`
         SELECT id, date::text AS date, distance_km, hour, minutes, second,
           time_series->0->>'timestamp' AS first_timestamp,
           time_series->-1->>'timestamp' AS last_timestamp,
@@ -3536,7 +3567,7 @@ async function saveGarminImport(input) {
         }
       }
       const match = selectGarminHistoryMatch(candidates, summary);
-      if (match) target = rowsFrom(await tx.execute(sql2`SELECT ${ROW_COLUMNS} FROM running_logs WHERE id = ${match.id} LIMIT 1 FOR UPDATE`))[0];
+      if (match) target = rowsFrom(await tx.execute(sql3`SELECT ${ROW_COLUMNS} FROM running_logs WHERE id = ${match.id} LIMIT 1 FOR UPDATE`))[0];
       if (match && !target) throw new Error("\u8DD1\u6B65\u7D00\u9304\u5DF2\u8B8A\u66F4\uFF0C\u8ACB\u91CD\u65B0\u958B\u555F\u6B77\u53F2\u7D00\u9304\u5F8C\u518D\u8A66\u3002");
     }
     if (target) {
@@ -3559,7 +3590,7 @@ async function saveGarminImport(input) {
       activityWindowVerified: validActivityWindow(summary) ? 1 : 0
     };
     if (target) {
-      const updated = rowsFrom(await tx.execute(sql2`
+      const updated = rowsFrom(await tx.execute(sql3`
         UPDATE running_logs SET
           garmin_details = COALESCE(garmin_details, '{}'::jsonb) || ${JSON.stringify(metadata)}::jsonb,
           laps = ${JSON.stringify(preview.laps)}::jsonb,
@@ -3583,9 +3614,9 @@ async function saveGarminImport(input) {
       const number = finiteNumber(value);
       return number !== null && INTEGER_FIELDS.has(field) ? Math.round(number) : number;
     });
-    const inserted = rowsFrom(await tx.execute(sql2`
-      INSERT INTO running_logs (${sql2.raw(entries.map(([, column]) => column).join(", "))}, garmin_details, laps, time_series)
-      VALUES (${sql2.join(values.map((value) => sql2`${value}`), sql2`, `)},
+    const inserted = rowsFrom(await tx.execute(sql3`
+      INSERT INTO running_logs (${sql3.raw(entries.map(([, column]) => column).join(", "))}, garmin_details, laps, time_series)
+      VALUES (${sql3.join(values.map((value) => sql3`${value}`), sql3`, `)},
         ${JSON.stringify({ ...metadata, ...gpsWeather.metadata })}::jsonb, ${JSON.stringify(preview.laps)}::jsonb, ${JSON.stringify(preview.timeSeries)}::jsonb)
       RETURNING ${ROW_COLUMNS}
     `))[0];
@@ -3644,7 +3675,7 @@ async function persistSupabaseBatch(rows, persistRow) {
 }
 
 // server/runningContinuousAnalysis.ts
-import { sql as sql3 } from "drizzle-orm";
+import { sql as sql4 } from "drizzle-orm";
 
 // shared/runningContinuousAnalysis.ts
 function finiteRunningNumber(value) {
@@ -3843,7 +3874,7 @@ function deriveRunningContinuousEvidence(raw, options = {}) {
 }
 
 // server/runningContinuousAnalysis.ts
-var rowsOf = (result) => result?.rows ?? (Array.isArray(result) ? result : []);
+var rowsOf2 = (result) => result?.rows ?? (Array.isArray(result) ? result : []);
 var label = (value) => typeof value === "string" ? value.replace(/https?:\/\/\S+/gi, "[URL omitted]").replace(/(?:bearer\s+\S+|(?:token|api[_-]?key|password|secret)\s*[:=]\s*\S+)/gi, "[redacted]").slice(0, 100) : null;
 var dateHK = (value) => value instanceof Date ? new Date(value.getTime() + 8 * 36e5).toISOString().slice(0, 10) : String(value ?? "").slice(0, 10);
 function durationOf(row) {
@@ -3873,12 +3904,12 @@ function runningRowFeature(row) {
   };
 }
 async function loadRunningHistory(db, throughHK = todayHK()) {
-  const snapshot = rowsOf(await db.execute(sql3`SELECT COUNT(*) AS total, MAX(id) AS max_id FROM running_logs WHERE date <= ${throughHK} LIMIT 1`))[0];
+  const snapshot = rowsOf2(await db.execute(sql4`SELECT COUNT(*) AS total, MAX(id) AS max_id FROM running_logs WHERE date <= ${throughHK} LIMIT 1`))[0];
   const totalRuns = Number(snapshot?.total ?? 0), maxId = Number(snapshot?.max_id ?? 0);
   const runs = [];
   let cursor = 0;
   while (cursor < maxId) {
-    const rows = rowsOf(await db.execute(sql3`
+    const rows = rowsOf2(await db.execute(sql4`
       SELECT id, date::text AS date, running_type, route_type, running_shoes, distance_km, hour, minutes, second,
              average_pace, average_heart_rate, maximum_heart_rate, average_cadence, avg_stride_length_m,
              avg_vertical_ratio, vertical_oscillation_cm, avg_ground_contact_time_ms,
@@ -4003,7 +4034,7 @@ ${included.map((run) => run.line).join("\n")}
 }
 
 // server/runningRecoveryDataset.ts
-import { sql as sql4 } from "drizzle-orm";
+import { sql as sql5 } from "drizzle-orm";
 
 // shared/runningPreRunContext.ts
 var HOUR2 = 36e5;
@@ -4301,7 +4332,7 @@ function normalizeStoredSleepDuration(value, bedtime, waketime) {
   return { hours, status: "legacy-minutes" };
 }
 var PAGE_SIZE = 200;
-var rowsOf2 = (result) => {
+var rowsOf3 = (result) => {
   const rows = result?.rows ?? result;
   return Array.isArray(rows) ? rows : [];
 };
@@ -4326,14 +4357,14 @@ function normalizeStoredHealthHKDate(value) {
   if (!iso2 || iso2[0] !== value) return null;
   return canonicalPreRunHKDate(`${iso2[1]}-${iso2[2].padStart(2, "0")}-${iso2[3].padStart(2, "0")}`);
 }
-var HEALTH_COMPARABLE_DATE = sql4`CASE
+var HEALTH_COMPARABLE_DATE = sql5`CASE
   WHEN date::text ~ '^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}$'
   THEN split_part(date::text, '-', 1) || '-' || lpad(split_part(date::text, '-', 2), 2, '0') || '-' || lpad(split_part(date::text, '-', 3), 2, '0')
   ELSE date::text
 END`;
 async function readHealthSnapshot(db, table, userId, throughHK) {
-  const tableSQL = sql4.raw(table);
-  const snapshot = rowsOf2(await db.execute(sql4`
+  const tableSQL = sql5.raw(table);
+  const snapshot = rowsOf3(await db.execute(sql5`
     SELECT COUNT(*) AS total, MAX(id) AS max_id FROM ${tableSQL}
     WHERE user_id = ${userId} AND ${HEALTH_COMPARABLE_DATE} <= ${throughHK} LIMIT 1
   `))[0];
@@ -4342,11 +4373,11 @@ async function readHealthSnapshot(db, table, userId, throughHK) {
   if (total === null || !Number.isSafeInteger(total) || total < 0 || maxId === null || !Number.isSafeInteger(maxId) || maxId < 0 || total > 0 && maxId === 0 || total === 0 && maxId !== 0) {
     return { rows: [], complete: false };
   }
-  const columns = table === "sleep_logs" ? sql4`id, date::text AS date, sleep_duration, bedtime::text AS bedtime, waketime::text AS waketime, sleep_score, resting_hr, hrv, source` : sql4`id, date::text AS date, resting_hr, hrv, source`;
+  const columns = table === "sleep_logs" ? sql5`id, date::text AS date, sleep_duration, bedtime::text AS bedtime, waketime::text AS waketime, sleep_score, resting_hr, hrv, source` : sql5`id, date::text AS date, resting_hr, hrv, source`;
   const rows = [];
   let cursor = 0, validPages = true;
   while (cursor < maxId) {
-    const page = rowsOf2(await db.execute(sql4`
+    const page = rowsOf3(await db.execute(sql5`
       SELECT ${columns} FROM ${tableSQL}
       WHERE user_id = ${userId} AND id > ${cursor} AND id <= ${maxId} AND ${HEALTH_COMPARABLE_DATE} <= ${throughHK}
       ORDER BY id ASC LIMIT 200
@@ -5365,11 +5396,11 @@ ${text2.length > 18e3 ? JSON.stringify({ ...JSON.parse(text2), rows: selected.sl
 // server/runningGpsWeatherRepository.ts
 import { TRPCError as TRPCError4 } from "@trpc/server";
 import { createHash as createHash2 } from "node:crypto";
-import { sql as sql5 } from "drizzle-orm";
+import { sql as sql6 } from "drizzle-orm";
 async function loadRunningGpsWeatherForId(id) {
   const db = await getDb();
   if (!db) throw new TRPCError4({ code: "INTERNAL_SERVER_ERROR", message: "\u672A\u80FD\u8B80\u53D6\u8DD1\u6B65 GPS \u8CC7\u6599\uFF1B\u6CA1\u6709\u6539\u5BEB\u7D00\u9304\u3002" });
-  const result = await db.execute(sql5`SELECT id, garmin_details, time_series FROM running_logs WHERE id = ${id} LIMIT 1`);
+  const result = await db.execute(sql6`SELECT id, garmin_details, time_series FROM running_logs WHERE id = ${id} LIMIT 1`);
   const row = result.rows[0];
   if (!row) throw new TRPCError4({ code: "NOT_FOUND", message: "\u627E\u4E0D\u5230\u6307\u5B9A\u8DD1\u6B65\u7D00\u9304\u3002" });
   const input = { timeSeries: row.time_series, garminDetails: row.garmin_details };
@@ -6577,7 +6608,7 @@ function getMuscleAnalysisBounds(input) {
 }
 
 // server/workoutMuscleAnalytics.ts
-import { and as and2, asc, eq as eq3, lt, gte, or, sql as sql6 } from "drizzle-orm";
+import { and as and2, asc, eq as eq3, lt, gte, or, sql as sql7 } from "drizzle-orm";
 
 // shared/exerciseGuides.ts
 var machine = ["machine"];
@@ -7430,7 +7461,7 @@ async function getWorkoutMuscleAnalysis(db, userId, input) {
       id: workoutSessions.id,
       startTime: workoutSessions.startTime,
       endTime: workoutSessions.endTime,
-      finished: sql6`coalesce((${workoutSessions.calorieDetails}->'timing'->>'finished') = 'true', false)`
+      finished: sql7`coalesce((${workoutSessions.calorieDetails}->'timing'->>'finished') = 'true', false)`
     }).from(workoutSessions).where(and2(...conditions)).orderBy(asc(workoutSessions.id)).limit(PAGE_SIZE2).offset(offset)
   );
   if (!sessions.length) return buildWorkoutMuscleAnalysis(input, [], []);
@@ -7649,7 +7680,7 @@ import { createHash as createHash4 } from "node:crypto";
 import { isIP } from "node:net";
 import { TRPCError as TRPCError5 } from "@trpc/server";
 import { z as z4 } from "zod";
-import { and as and3, eq as eq4, or as or2, sql as sql7, asc as asc2 } from "drizzle-orm";
+import { and as and3, eq as eq4, or as or2, sql as sql8, asc as asc2 } from "drizzle-orm";
 
 // shared/gymDirectory.ts
 var GYM_EQUIPMENT_TYPES = [
@@ -166174,15 +166205,15 @@ async function getSavedGymRows(query = "", country) {
       ...terms.map((term) => {
         const pattern = `%${escapeGymLike(term)}%`;
         return or2(
-          sql7`${gymLocations.name} ILIKE ${pattern} ESCAPE '\\'`,
-          sql7`${gymLocations.address} ILIKE ${pattern} ESCAPE '\\'`,
-          sql7`${gymLocations.brand} ILIKE ${pattern} ESCAPE '\\'`
+          sql8`${gymLocations.name} ILIKE ${pattern} ESCAPE '\\'`,
+          sql8`${gymLocations.address} ILIKE ${pattern} ESCAPE '\\'`,
+          sql8`${gymLocations.brand} ILIKE ${pattern} ESCAPE '\\'`
         );
       })
     ) : void 0,
     country ? or2(
       ...gymCountrySearchNames(country).map(
-        (name) => sql7`lower(trim(${gymLocations.country})) = lower(${name})`
+        (name) => sql8`lower(trim(${gymLocations.country})) = lower(${name})`
       )
     ) : void 0
   );
@@ -166705,7 +166736,7 @@ function getExerciseHistoryNames(name) {
 
 // server/workoutExerciseHistory.ts
 import { TRPCError as TRPCError6 } from "@trpc/server";
-import { sql as sql8 } from "drizzle-orm";
+import { sql as sql9 } from "drizzle-orm";
 import { z as z6 } from "zod";
 
 // shared/workoutExerciseHistory.ts
@@ -166719,7 +166750,7 @@ var exerciseHistoryInputSchema = z6.object({
   page: z6.number().int().min(1).max(Math.floor(Number.MAX_SAFE_INTEGER / EXERCISE_HISTORY_MAX_PAGE_SIZE)),
   pageSize: z6.number().int().min(1).max(EXERCISE_HISTORY_MAX_PAGE_SIZE).default(EXERCISE_HISTORY_DEFAULT_PAGE_SIZE)
 });
-function rowsOf3(result) {
+function rowsOf4(result) {
   return Array.isArray(result) ? result : result.rows;
 }
 function jsonValue2(value) {
@@ -166729,7 +166760,7 @@ function nullableNumber2(value) {
   return value == null ? null : Number(value);
 }
 async function getWorkoutExerciseUsage(db, ownerUserId) {
-  const result = await db.execute(sql8`
+  const result = await db.execute(sql9`
     WITH usage AS (
       SELECT ws.exercise_name AS "exerciseName", COUNT(*) AS "setRows",
         COUNT(DISTINCT sess.id) AS "sessionCount"
@@ -166746,7 +166777,7 @@ async function getWorkoutExerciseUsage(db, ownerUserId) {
     FROM usage
     LIMIT 1
   `);
-  const [row] = rowsOf3(result);
+  const [row] = rowsOf4(result);
   if (!row) throw new Error("Workout exercise usage query returned no result");
   return jsonValue2(row.usage).map((entry) => ({
     exerciseName: entry.exerciseName,
@@ -166760,12 +166791,12 @@ async function getWorkoutExerciseHistory(db, ownerUserId, requested) {
   const aliases = Array.from(
     new Set(getExerciseHistoryNames(input.exerciseName))
   );
-  const names = sql8.join(
-    aliases.map((name) => sql8`${name}`),
-    sql8`, `
+  const names = sql9.join(
+    aliases.map((name) => sql9`${name}`),
+    sql9`, `
   );
   const offset = (input.page - 1) * input.pageSize;
-  const result = await db.execute(sql8`
+  const result = await db.execute(sql9`
     WITH matched AS MATERIALIZED (
       SELECT ws.id AS set_id, ws.set_number, ws.reps, ws.weight, ws.duration, ws.distance,
         sess.id AS session_id, sess.name, sess.location, sess.start_time,
@@ -166827,7 +166858,7 @@ async function getWorkoutExerciseHistory(db, ownerUserId, requested) {
     FROM summary
     LIMIT 1
   `);
-  const [row] = rowsOf3(result);
+  const [row] = rowsOf4(result);
   if (!row)
     throw new Error("Workout exercise history query returned no result");
   const sessionCount = Number(row.sessionCount);
@@ -166877,14 +166908,14 @@ async function getWorkoutExerciseHistory(db, ownerUserId, requested) {
 }
 async function assertCustomExerciseNotDuplicate(db, ownerUserId, name, equipment) {
   const normalize2 = (value) => value.trim().replace(/\s+/g, " ").toLowerCase();
-  const result = await db.execute(sql8`
+  const result = await db.execute(sql9`
     SELECT id FROM custom_exercises
     WHERE user_id = ${ownerUserId}
       AND lower(trim(regexp_replace(name, '[[:space:]]+', ' ', 'g'))) = ${normalize2(name)}
       AND lower(trim(regexp_replace(equipment, '[[:space:]]+', ' ', 'g'))) = ${normalize2(equipment)}
     LIMIT 1
   `);
-  if (rowsOf3(result).length) {
+  if (rowsOf4(result).length) {
     throw new TRPCError6({
       code: "CONFLICT",
       message: "\u76F8\u540C\u540D\u7A31\u53CA\u5668\u6750\u7684\u81EA\u8A02\u52D5\u4F5C\u5DF2\u5B58\u5728\uFF0C\u8ACB\u5728\u52D5\u4F5C\u5217\u8868\u9078\u64C7\u73FE\u6709\u9805\u76EE\uFF1B\u5982\u5C6C\u4E0D\u540C\u52D5\u4F5C\uFF0C\u8ACB\u4F7F\u7528\u53EF\u5206\u8FA8\u7684\u540D\u7A31\u3002"
@@ -166946,8 +166977,8 @@ var nutritionRouter = router({
     if (!db) return [];
     return db.select().from(mealLogs).where(and4(
       eq5(mealLogs.userId, OWNER_USER_ID),
-      sql9`${mealLogs.logDate} >= ${input.startDate}::date`,
-      sql9`${mealLogs.logDate} <= ${input.endDate}::date`
+      sql10`${mealLogs.logDate} >= ${input.startDate}::date`,
+      sql10`${mealLogs.logDate} <= ${input.endDate}::date`
     )).orderBy(desc2(mealLogs.logDate));
   }),
   // Add meal log
@@ -167211,8 +167242,8 @@ var workoutRouter = router({
     const db = await getDb();
     if (!db) return [];
     const conditions = [eq5(workoutSessions.userId, OWNER_USER_ID)];
-    if (input?.startDate) conditions.push(sql9`${workoutSessions.startTime} >= ${/* @__PURE__ */ new Date(input.startDate + "T00:00:00+08:00")}`);
-    if (input?.endDate) conditions.push(sql9`${workoutSessions.startTime} <= ${/* @__PURE__ */ new Date(input.endDate + "T23:59:59+08:00")}`);
+    if (input?.startDate) conditions.push(sql10`${workoutSessions.startTime} >= ${/* @__PURE__ */ new Date(input.startDate + "T00:00:00+08:00")}`);
+    if (input?.endDate) conditions.push(sql10`${workoutSessions.startTime} <= ${/* @__PURE__ */ new Date(input.endDate + "T23:59:59+08:00")}`);
     const sessions = await db.select().from(workoutSessions).where(and4(...conditions)).orderBy(desc2(workoutSessions.startTime));
     return getWorkoutCalorieReadModels(db, sessions, OWNER_USER_ID);
   }),
@@ -167234,16 +167265,16 @@ var workoutRouter = router({
     const dayEnd = /* @__PURE__ */ new Date(input.date + "T23:59:59+08:00");
     const rawSessions = await db.select().from(workoutSessions).where(and4(
       eq5(workoutSessions.userId, OWNER_USER_ID),
-      sql9`${workoutSessions.startTime} >= ${dayStart2}`,
-      sql9`${workoutSessions.startTime} <= ${dayEnd}`
+      sql10`${workoutSessions.startTime} >= ${dayStart2}`,
+      sql10`${workoutSessions.startTime} <= ${dayEnd}`
     )).orderBy(desc2(workoutSessions.startTime));
     const sessions = await getWorkoutCalorieReadModels(db, rawSessions, OWNER_USER_ID);
     const caloriesBurned = sessions.reduce((sum, s) => sum + (s.caloriesBurned ?? 0), 0);
-    const runningRows = await db.select({ calories: runningLogs.calories }).from(runningLogs).where(sql9`${runningLogs.date} = ${input.date}`);
+    const runningRows = await db.select({ calories: runningLogs.calories }).from(runningLogs).where(sql10`${runningLogs.date} = ${input.date}`);
     const runningBurned = runningRows.reduce((s, r) => s + (r.calories ?? 0), 0);
     const stepsRows = await db.select({ calories: dailySteps.calories }).from(dailySteps).where(and4(
       eq5(dailySteps.userId, OWNER_USER_ID),
-      sql9`${dailySteps.date} = ${input.date}`
+      sql10`${dailySteps.date} = ${input.date}`
     ));
     const stepsBurned = stepsRows.reduce((s, r) => s + (r.calories ?? 0), 0);
     const totalBurned = caloriesBurned + runningBurned + stepsBurned;
@@ -167390,7 +167421,7 @@ var workoutRouter = router({
   getFavourites: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return [];
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT exercise_name FROM favourite_exercises
         WHERE user_id = ${OWNER_USER_ID}
         ORDER BY created_at DESC
@@ -167400,19 +167431,19 @@ var workoutRouter = router({
   toggleFavourite: ownerProcedure.input(z7.object({ exerciseName: z7.string().min(1) })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    const existing = await db.execute(sql9`
+    const existing = await db.execute(sql10`
         SELECT id FROM favourite_exercises
         WHERE user_id = ${OWNER_USER_ID} AND exercise_name = ${input.exerciseName}
       `);
     const rows = existing.rows ?? existing;
     if (rows.length > 0) {
-      await db.execute(sql9`
+      await db.execute(sql10`
           DELETE FROM favourite_exercises
           WHERE user_id = ${OWNER_USER_ID} AND exercise_name = ${input.exerciseName}
         `);
       return { isFavourite: false };
     } else {
-      await db.execute(sql9`
+      await db.execute(sql10`
           INSERT INTO favourite_exercises (user_id, exercise_name)
           VALUES (${OWNER_USER_ID}, ${input.exerciseName})
         `);
@@ -167601,7 +167632,7 @@ Provide a brief load-trend analysis and exactly 3 specific recommendations cover
   getExercisePRs: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return {};
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT ws.exercise_name, MAX(ws.weight) as max_weight
         FROM workout_sets ws
         INNER JOIN workout_sessions sess ON ws.session_id = sess.id
@@ -167621,7 +167652,7 @@ Provide a brief load-trend analysis and exactly 3 specific recommendations cover
   getPRHistory: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return [];
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         WITH ranked_weights AS (
           SELECT
             ws.exercise_name,
@@ -167672,9 +167703,9 @@ Provide a brief load-trend analysis and exactly 3 specific recommendations cover
     }).from(workoutSets).innerJoin(workoutSessions, eq5(workoutSets.sessionId, workoutSessions.id)).where(and4(
       eq5(workoutSessions.userId, OWNER_USER_ID),
       eq5(workoutSets.exerciseName, input.exerciseName),
-      sql9`${workoutSessions.endTime} IS NOT NULL`,
-      sql9`${workoutSets.reps} IS NOT NULL`,
-      sql9`${workoutSets.weight} IS NOT NULL`
+      sql10`${workoutSessions.endTime} IS NOT NULL`,
+      sql10`${workoutSets.reps} IS NOT NULL`,
+      sql10`${workoutSets.weight} IS NOT NULL`
     )).orderBy(desc2(workoutSets.createdAt)).limit(12);
     return buildProgressionSuggestion(rows);
   })
@@ -167740,8 +167771,8 @@ var bodyRouter = router({
       weight: bodyComposition.weight
     }).from(bodyComposition).where(and4(
       eq5(bodyComposition.userId, OWNER_USER_ID),
-      sql9`${bodyComposition.date} <= ${input.date}`,
-      sql9`${bodyComposition.weight} IS NOT NULL`
+      sql10`${bodyComposition.date} <= ${input.date}`,
+      sql10`${bodyComposition.weight} IS NOT NULL`
     )).orderBy(desc2(bodyComposition.date)).limit(1);
     return rows[0] ?? null;
   }),
@@ -167872,7 +167903,7 @@ var heartRateRouter = router({
   getMaxHr: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return { maxHr: null };
-    const result = await db.select({ maxHr: sql9`MAX(${heartRateLogs.highHr})` }).from(heartRateLogs).where(eq5(heartRateLogs.userId, OWNER_USER_ID));
+    const result = await db.select({ maxHr: sql10`MAX(${heartRateLogs.highHr})` }).from(heartRateLogs).where(eq5(heartRateLogs.userId, OWNER_USER_ID));
     return { maxHr: result[0]?.maxHr ?? null };
   })
 });
@@ -168079,15 +168110,15 @@ var insightsRouter = router({
     const weekAgo = /* @__PURE__ */ new Date(weekAgoStr + "T00:00:00+08:00");
     const monthAgoStr = daysAgoHK(30);
     const [meals, sessions, workoutSetRows, body, sleep, hr, running, steps, bloodPressure, goals, profile] = await Promise.all([
-      db.select().from(mealLogs).where(and4(eq5(mealLogs.userId, OWNER_USER_ID), sql9`${mealLogs.logDate} >= ${weekAgoStr}::date`)).limit(50),
-      db.select().from(workoutSessions).where(and4(eq5(workoutSessions.userId, OWNER_USER_ID), sql9`${workoutSessions.startTime} >= ${weekAgo}`)),
-      db.select().from(workoutSets).innerJoin(workoutSessions, eq5(workoutSets.sessionId, workoutSessions.id)).where(and4(eq5(workoutSessions.userId, OWNER_USER_ID), sql9`${workoutSessions.startTime} >= ${weekAgo}`)).limit(100),
+      db.select().from(mealLogs).where(and4(eq5(mealLogs.userId, OWNER_USER_ID), sql10`${mealLogs.logDate} >= ${weekAgoStr}::date`)).limit(50),
+      db.select().from(workoutSessions).where(and4(eq5(workoutSessions.userId, OWNER_USER_ID), sql10`${workoutSessions.startTime} >= ${weekAgo}`)),
+      db.select().from(workoutSets).innerJoin(workoutSessions, eq5(workoutSets.sessionId, workoutSessions.id)).where(and4(eq5(workoutSessions.userId, OWNER_USER_ID), sql10`${workoutSessions.startTime} >= ${weekAgo}`)).limit(100),
       db.select().from(bodyComposition).where(eq5(bodyComposition.userId, OWNER_USER_ID)).orderBy(desc2(bodyComposition.date)).limit(10),
       db.select().from(sleepLogs).where(and4(eq5(sleepLogs.userId, OWNER_USER_ID), gte2(sleepLogs.date, weekAgoStr))),
       db.select().from(heartRateLogs).where(and4(eq5(heartRateLogs.userId, OWNER_USER_ID), gte2(heartRateLogs.date, weekAgoStr))),
-      db.select().from(runningLogs).where(sql9`${runningLogs.date} >= ${weekAgoStr}`).orderBy(desc2(runningLogs.date)).limit(10),
-      db.select().from(dailySteps).where(and4(eq5(dailySteps.userId, OWNER_USER_ID), sql9`${dailySteps.date} >= ${weekAgoStr}::date`)),
-      db.select().from(bloodPressureLogs).where(and4(eq5(bloodPressureLogs.userId, OWNER_USER_ID), sql9`${bloodPressureLogs.measuredAt} >= ${weekAgo}`)).orderBy(desc2(bloodPressureLogs.measuredAt)).limit(20),
+      db.select().from(runningLogs).where(sql10`${runningLogs.date} >= ${weekAgoStr}`).orderBy(desc2(runningLogs.date)).limit(10),
+      db.select().from(dailySteps).where(and4(eq5(dailySteps.userId, OWNER_USER_ID), sql10`${dailySteps.date} >= ${weekAgoStr}::date`)),
+      db.select().from(bloodPressureLogs).where(and4(eq5(bloodPressureLogs.userId, OWNER_USER_ID), sql10`${bloodPressureLogs.measuredAt} >= ${weekAgo}`)).orderBy(desc2(bloodPressureLogs.measuredAt)).limit(20),
       db.select().from(healthGoals).where(and4(eq5(healthGoals.userId, OWNER_USER_ID), eq5(healthGoals.isActive, true))).limit(10),
       db.select().from(userProfile).where(eq5(userProfile.userId, OWNER_USER_ID)).limit(1)
     ]);
@@ -168174,25 +168205,25 @@ var dashboardRouter = router({
     const weekAgoDate = /* @__PURE__ */ new Date(weekAgoStr + "T00:00:00+08:00");
     const [todayMeals, rawRecentSessions, latestBody, latestSleep, latestHr, weekMeals, rawTodayWorkouts, todayRunning, todayStepsRows, profileRows, todayCardioSets] = await Promise.all([
       db.select().from(mealLogs).where(and4(eq5(mealLogs.userId, OWNER_USER_ID), eq5(mealLogs.logDate, todayStr))),
-      db.select().from(workoutSessions).where(and4(eq5(workoutSessions.userId, OWNER_USER_ID), sql9`${workoutSessions.startTime} >= ${weekAgoDate}`)).orderBy(desc2(workoutSessions.startTime)).limit(7),
+      db.select().from(workoutSessions).where(and4(eq5(workoutSessions.userId, OWNER_USER_ID), sql10`${workoutSessions.startTime} >= ${weekAgoDate}`)).orderBy(desc2(workoutSessions.startTime)).limit(7),
       db.select().from(bodyComposition).where(eq5(bodyComposition.userId, OWNER_USER_ID)).orderBy(desc2(bodyComposition.date)).limit(2),
       db.select().from(sleepLogs).where(eq5(sleepLogs.userId, OWNER_USER_ID)).orderBy(desc2(sleepLogs.date)).limit(1),
       db.select().from(heartRateLogs).where(eq5(heartRateLogs.userId, OWNER_USER_ID)).orderBy(desc2(heartRateLogs.date)).limit(1),
-      db.select().from(mealLogs).where(and4(eq5(mealLogs.userId, OWNER_USER_ID), sql9`${mealLogs.logDate} >= ${weekAgoStr}::date`)),
+      db.select().from(mealLogs).where(and4(eq5(mealLogs.userId, OWNER_USER_ID), sql10`${mealLogs.logDate} >= ${weekAgoStr}::date`)),
       // Today's workout sessions
-      db.select().from(workoutSessions).where(and4(eq5(workoutSessions.userId, OWNER_USER_ID), sql9`${workoutSessions.startTime} >= ${todayStart}`, sql9`${workoutSessions.startTime} <= ${todayEnd}`)),
+      db.select().from(workoutSessions).where(and4(eq5(workoutSessions.userId, OWNER_USER_ID), sql10`${workoutSessions.startTime} >= ${todayStart}`, sql10`${workoutSessions.startTime} <= ${todayEnd}`)),
       // Today's running logs
-      db.select({ id: runningLogs.id, distanceKm: runningLogs.distanceKm, calories: runningLogs.calories }).from(runningLogs).where(sql9`${runningLogs.date} = ${todayStr}`),
+      db.select({ id: runningLogs.id, distanceKm: runningLogs.distanceKm, calories: runningLogs.calories }).from(runningLogs).where(sql10`${runningLogs.date} = ${todayStr}`),
       // Today's steps
-      db.select({ id: dailySteps.id, steps: dailySteps.steps, floorsClimbed: dailySteps.floorsClimbed, calories: dailySteps.calories }).from(dailySteps).where(and4(eq5(dailySteps.userId, OWNER_USER_ID), sql9`${dailySteps.date} = ${todayStr}`)),
+      db.select({ id: dailySteps.id, steps: dailySteps.steps, floorsClimbed: dailySteps.floorsClimbed, calories: dailySteps.calories }).from(dailySteps).where(and4(eq5(dailySteps.userId, OWNER_USER_ID), sql10`${dailySteps.date} = ${todayStr}`)),
       // User profile for Mifflin-St Jeor BMR
       db.select().from(userProfile).where(eq5(userProfile.userId, OWNER_USER_ID)).limit(1),
       // Today's cardio sets calories (from workout_sets joined with today's sessions)
       db.select({ calories: workoutSets.calories, exerciseName: workoutSets.exerciseName, duration: workoutSets.duration, distance: workoutSets.distance }).from(workoutSets).innerJoin(workoutSessions, eq5(workoutSets.sessionId, workoutSessions.id)).where(and4(
         eq5(workoutSessions.userId, OWNER_USER_ID),
-        sql9`${workoutSessions.startTime} >= ${todayStart}`,
-        sql9`${workoutSessions.startTime} <= ${todayEnd}`,
-        sql9`${workoutSets.exerciseName} = ANY(${sql9.raw(`ARRAY[${CARDIO_EXERCISE_NAMES.map((n) => `'${n.replace(/'/g, "''")}' `).join(",")}]::text[]`)})`
+        sql10`${workoutSessions.startTime} >= ${todayStart}`,
+        sql10`${workoutSessions.startTime} <= ${todayEnd}`,
+        sql10`${workoutSets.exerciseName} = ANY(${sql10.raw(`ARRAY[${CARDIO_EXERCISE_NAMES.map((n) => `'${n.replace(/'/g, "''")}' `).join(",")}]::text[]`)})`
       ))
     ]);
     const correctedSessions = await getWorkoutCalorieReadModels(
@@ -168425,7 +168456,7 @@ var csvImportRouter = router({
     } else if (input.dataType === "running") {
       for (const r of rows) {
         try {
-          await db.execute(sql9`
+          await db.execute(sql10`
               INSERT INTO running_logs (
                 date, running_type, route_type, running_shoes, distance_km, hour, minutes, second,
                 average_pace, best_pace, average_heart_rate, maximum_heart_rate,
@@ -168490,7 +168521,7 @@ var chartsRouter = router({
       bmi: bodyComposition.bmi
     }).from(bodyComposition).where(and4(
       eq5(bodyComposition.userId, OWNER_USER_ID),
-      sql9`${bodyComposition.date} >= ${sinceStr}`
+      sql10`${bodyComposition.date} >= ${sinceStr}`
     )).orderBy(bodyComposition.date);
   }),
   // Fetch sleep history for charting
@@ -168514,7 +168545,7 @@ var chartsRouter = router({
       waketime: sleepLogs.waketime
     }).from(sleepLogs).where(and4(
       eq5(sleepLogs.userId, OWNER_USER_ID),
-      sql9`${sleepLogs.date} >= ${sinceStr}`
+      sql10`${sleepLogs.date} >= ${sinceStr}`
     )).orderBy(sleepLogs.date);
     const toHrs = (v) => v != null && v > 24 ? Math.round(v / 60 * 10) / 10 : v;
     return rows.map((r) => ({
@@ -168538,15 +168569,15 @@ var chartsRouter = router({
       avgHr: heartRateLogs.avgHr
     }).from(heartRateLogs).where(and4(
       eq5(heartRateLogs.userId, OWNER_USER_ID),
-      sql9`${heartRateLogs.date} >= ${sinceStr}`
+      sql10`${heartRateLogs.date} >= ${sinceStr}`
     )).orderBy(heartRateLogs.date);
     const sleepHrvRows = await db.select({
       date: sleepLogs.date,
       hrv: sleepLogs.hrv
     }).from(sleepLogs).where(and4(
       eq5(sleepLogs.userId, OWNER_USER_ID),
-      sql9`${sleepLogs.date} >= ${sinceStr}`,
-      sql9`${sleepLogs.hrv} IS NOT NULL`
+      sql10`${sleepLogs.date} >= ${sinceStr}`,
+      sql10`${sleepLogs.hrv} IS NOT NULL`
     )).orderBy(sleepLogs.date);
     const hrvByDate = new Map(sleepHrvRows.map((r) => [r.date, r.hrv]));
     const allDates = /* @__PURE__ */ new Set([...hrRows.map((r) => r.date), ...sleepHrvRows.map((r) => r.date)]);
@@ -168569,13 +168600,13 @@ var chartsRouter = router({
     const sinceStr = daysAgoHK(input.days);
     const sinceDate = /* @__PURE__ */ new Date(sinceStr + "T00:00:00+08:00");
     return db.select({
-      date: sql9`TO_CHAR(${workoutSessions.startTime} AT TIME ZONE 'Asia/Hong_Kong', 'YYYY-MM-DD')`.as("date"),
+      date: sql10`TO_CHAR(${workoutSessions.startTime} AT TIME ZONE 'Asia/Hong_Kong', 'YYYY-MM-DD')`.as("date"),
       duration: workoutSessions.duration,
       totalVolume: workoutSessions.totalVolume,
       name: workoutSessions.name
     }).from(workoutSessions).where(and4(
       eq5(workoutSessions.userId, OWNER_USER_ID),
-      sql9`${workoutSessions.startTime} >= ${sinceDate}`
+      sql10`${workoutSessions.startTime} >= ${sinceDate}`
     )).orderBy(workoutSessions.startTime);
   }),
   // Weekly exercise calories burned breakdown (workout + running + steps)
@@ -168586,20 +168617,20 @@ var chartsRouter = router({
     const sinceDateStr = sessionHKDate(sinceDate);
     const rawWorkouts = await db.select().from(workoutSessions).where(and4(
       eq5(workoutSessions.userId, OWNER_USER_ID),
-      sql9`${workoutSessions.startTime} >= ${sinceDate}`
+      sql10`${workoutSessions.startTime} >= ${sinceDate}`
     ));
     const workoutModels = await getWorkoutCalorieReadModels(db, rawWorkouts, OWNER_USER_ID);
     const workoutRows = workoutModels.map((session) => ({ date: sessionHKDate(session.startTime), calories: session.caloriesBurned }));
     const runningRows = await db.select({
       date: runningLogs.date,
-      calories: sql9`COALESCE(SUM(${runningLogs.calories}), 0)`.as("calories")
-    }).from(runningLogs).where(sql9`${runningLogs.date} >= ${sinceDateStr}`).groupBy(runningLogs.date);
+      calories: sql10`COALESCE(SUM(${runningLogs.calories}), 0)`.as("calories")
+    }).from(runningLogs).where(sql10`${runningLogs.date} >= ${sinceDateStr}`).groupBy(runningLogs.date);
     const stepsRows = await db.select({
       date: dailySteps.date,
-      calories: sql9`COALESCE(SUM(${dailySteps.calories}), 0)`.as("calories")
+      calories: sql10`COALESCE(SUM(${dailySteps.calories}), 0)`.as("calories")
     }).from(dailySteps).where(and4(
       eq5(dailySteps.userId, OWNER_USER_ID),
-      sql9`${dailySteps.date} >= ${sinceDateStr}`
+      sql10`${dailySteps.date} >= ${sinceDateStr}`
     )).groupBy(dailySteps.date);
     const weekMap = {};
     const getWeekLabel = workoutWeekMonday;
@@ -168644,13 +168675,13 @@ var chartsRouter = router({
       "Jacob's Ladder"
     ];
     const cardioSets = await db.select({
-      date: sql9`TO_CHAR(${workoutSessions.startTime} AT TIME ZONE 'Asia/Hong_Kong', 'YYYY-MM-DD')`.as("date"),
+      date: sql10`TO_CHAR(${workoutSessions.startTime} AT TIME ZONE 'Asia/Hong_Kong', 'YYYY-MM-DD')`.as("date"),
       calories: workoutSets.calories,
       duration: workoutSets.duration,
       exerciseName: workoutSets.exerciseName
     }).from(workoutSets).innerJoin(workoutSessions, eq5(workoutSets.sessionId, workoutSessions.id)).where(and4(
       eq5(workoutSessions.userId, OWNER_USER_ID),
-      sql9`${workoutSessions.startTime} >= ${sinceDate}`,
+      sql10`${workoutSessions.startTime} >= ${sinceDate}`,
       inArray2(workoutSets.exerciseName, CARDIO_NAMES_LIST)
     ));
     const dayMap = {};
@@ -168672,15 +168703,15 @@ var chartsRouter = router({
     if (!db) return [];
     const sinceStr = daysAgoHK(input.days);
     const rows = await db.select({
-      date: sql9`TO_CHAR(${mealLogs.logDate}, 'YYYY-MM-DD')`.as("date"),
-      totalCalories: sql9`COALESCE(SUM(${mealLogs.calories}), 0)`.as("totalCalories"),
-      totalProtein: sql9`COALESCE(SUM(${mealLogs.protein}), 0)`.as("totalProtein"),
-      totalCarbs: sql9`COALESCE(SUM(${mealLogs.carbs}), 0)`.as("totalCarbs"),
-      totalFat: sql9`COALESCE(SUM(${mealLogs.fat}), 0)`.as("totalFat")
+      date: sql10`TO_CHAR(${mealLogs.logDate}, 'YYYY-MM-DD')`.as("date"),
+      totalCalories: sql10`COALESCE(SUM(${mealLogs.calories}), 0)`.as("totalCalories"),
+      totalProtein: sql10`COALESCE(SUM(${mealLogs.protein}), 0)`.as("totalProtein"),
+      totalCarbs: sql10`COALESCE(SUM(${mealLogs.carbs}), 0)`.as("totalCarbs"),
+      totalFat: sql10`COALESCE(SUM(${mealLogs.fat}), 0)`.as("totalFat")
     }).from(mealLogs).where(and4(
       eq5(mealLogs.userId, OWNER_USER_ID),
-      sql9`${mealLogs.logDate} >= ${sinceStr}::date`
-    )).groupBy(sql9`TO_CHAR(${mealLogs.logDate}, 'YYYY-MM-DD')`).orderBy(sql9`TO_CHAR(${mealLogs.logDate}, 'YYYY-MM-DD')`);
+      sql10`${mealLogs.logDate} >= ${sinceStr}::date`
+    )).groupBy(sql10`TO_CHAR(${mealLogs.logDate}, 'YYYY-MM-DD')`).orderBy(sql10`TO_CHAR(${mealLogs.logDate}, 'YYYY-MM-DD')`);
     return rows;
   })
 });
@@ -169125,10 +169156,18 @@ This is image batch ${index2 + 1} of ${batches.length}. Return values visible in
   })
 });
 var runningRouter = router({
+  getAnalyticsPage: publicProcedure.input(z7.object({
+    pageSize: z7.number().int().min(50).max(500).default(200),
+    cursor: z7.object({ afterId: z7.number().int().nonnegative(), maxId: z7.number().int().nonnegative() }).nullish()
+  })).query(async ({ input }) => {
+    const db = await getDb();
+    if (!db) throw new Error("Running history is unavailable");
+    return readRunningAnalyticsPage(db, input);
+  }),
   getActiveShoes: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return [];
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT id, shoes_name, brand, status, firstusedate, retirement_date
         FROM running_shoes
         WHERE status != 'Retired'
@@ -169140,7 +169179,7 @@ var runningRouter = router({
     const db = await getDb();
     if (!db) return [];
     const rows = await db.execute(
-      sql9`SELECT * FROM running_logs ORDER BY date DESC, id DESC LIMIT ${input.limit}`
+      sql10`SELECT * FROM running_logs ORDER BY date DESC, id DESC LIMIT ${input.limit}`
     );
     return rows.rows ?? rows;
   }),
@@ -169154,31 +169193,31 @@ var runningRouter = router({
     const db = await getDb();
     if (!db) return { rows: [], total: 0, page: input.page, pageSize: input.pageSize, totalPages: 0 };
     const conditions = [];
-    if (input.runningType !== "all") conditions.push(sql9`running_type = ${input.runningType}`);
+    if (input.runningType !== "all") conditions.push(sql10`running_type = ${input.runningType}`);
     if (input.search) {
       const pattern = `%${input.search}%`;
-      conditions.push(sql9`(
+      conditions.push(sql10`(
           COALESCE(running_type, '') ILIKE ${pattern}
           OR COALESCE(running_shoes, '') ILIKE ${pattern}
           OR COALESCE(route_type, '') ILIKE ${pattern}
           OR COALESCE(notes, '') ILIKE ${pattern}
         )`);
     }
-    const whereClause = conditions.length ? sql9.join(conditions, sql9` AND `) : sql9`TRUE`;
-    const orderBy = input.sort === "date_asc" ? sql9`date ASC, id ASC` : input.sort === "distance_desc" ? sql9`distance_km DESC NULLS LAST, date DESC, id DESC` : input.sort === "pace_asc" ? sql9`
+    const whereClause = conditions.length ? sql10.join(conditions, sql10` AND `) : sql10`TRUE`;
+    const orderBy = input.sort === "date_asc" ? sql10`date ASC, id ASC` : input.sort === "distance_desc" ? sql10`distance_km DESC NULLS LAST, date DESC, id DESC` : input.sort === "pace_asc" ? sql10`
               CASE
                 WHEN TRIM(COALESCE(average_pace, '')) ~ '^[0-9]+:[0-9]{2}(\\.[0-9]+)?$'
                   THEN SPLIT_PART(TRIM(average_pace), ':', 1)::numeric * 60 + SPLIT_PART(TRIM(average_pace), ':', 2)::numeric
                 WHEN TRIM(COALESCE(average_pace, '')) ~ '^[0-9]+(\\.[0-9]+)?$'
                   THEN TRIM(average_pace)::numeric * 60
                 ELSE NULL
-              END ASC NULLS LAST, date DESC, id DESC` : input.sort === "hr_asc" ? sql9`average_heart_rate ASC NULLS LAST, date DESC, id DESC` : sql9`date DESC, id DESC`;
-    const countResult = await db.execute(sql9`SELECT COUNT(*)::int AS total FROM running_logs WHERE ${whereClause}`);
+              END ASC NULLS LAST, date DESC, id DESC` : input.sort === "hr_asc" ? sql10`average_heart_rate ASC NULLS LAST, date DESC, id DESC` : sql10`date DESC, id DESC`;
+    const countResult = await db.execute(sql10`SELECT COUNT(*)::int AS total FROM running_logs WHERE ${whereClause}`);
     const total = Number((countResult.rows ?? countResult)[0]?.total ?? 0);
     const totalPages = Math.max(1, Math.ceil(total / input.pageSize));
     const page = Math.min(input.page, totalPages);
     const offset = (page - 1) * input.pageSize;
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT * FROM running_logs
         WHERE ${whereClause}
         ORDER BY ${orderBy}
@@ -169192,9 +169231,9 @@ var runningRouter = router({
   })).query(async ({ input }) => {
     const db = await getDb();
     if (!db) return [];
-    const distanceWhere = input.distanceBand === "short" ? sql9`distance_km < 5` : input.distanceBand === "medium" ? sql9`distance_km >= 5 AND distance_km < 10` : input.distanceBand === "long" ? sql9`distance_km >= 10 AND distance_km < 21.1` : input.distanceBand === "ultra" ? sql9`distance_km >= 21.1` : sql9`TRUE`;
-    const routeWhere = input.routeType === "all" ? sql9`TRUE` : sql9`route_type = ${input.routeType}`;
-    const rows = await db.execute(sql9`
+    const distanceWhere = input.distanceBand === "short" ? sql10`distance_km < 5` : input.distanceBand === "medium" ? sql10`distance_km >= 5 AND distance_km < 10` : input.distanceBand === "long" ? sql10`distance_km >= 10 AND distance_km < 21.1` : input.distanceBand === "ultra" ? sql10`distance_km >= 21.1` : sql10`TRUE`;
+    const routeWhere = input.routeType === "all" ? sql10`TRUE` : sql10`route_type = ${input.routeType}`;
+    const rows = await db.execute(sql10`
         SELECT
           running_shoes AS shoe,
           COUNT(*)::int AS runs,
@@ -169216,7 +169255,7 @@ var runningRouter = router({
   getStats: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return null;
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT
           COUNT(*) as total_runs,
           SUM(distance_km::numeric) as total_distance,
@@ -169231,13 +169270,13 @@ var runningRouter = router({
           MAX(date) as last_run
         FROM running_logs
       `);
-    const typeRows = await db.execute(sql9`
+    const typeRows = await db.execute(sql10`
         SELECT running_type, COUNT(*) as count, SUM(distance_km::numeric) as total_km
         FROM running_logs
         GROUP BY running_type
         ORDER BY count DESC
       `);
-    const monthlyRows = await db.execute(sql9`
+    const monthlyRows = await db.execute(sql10`
         SELECT
           SUBSTRING(date, 1, 7) as month,
           COUNT(*) as runs,
@@ -169259,7 +169298,7 @@ var runningRouter = router({
     const db = await getDb();
     if (!db) return null;
     const [runResult, sleepResult, heartResult, bodyResult] = await Promise.all([
-      db.execute(sql9`
+      db.execute(sql10`
           SELECT id, date, running_type, route_type, distance_km, hour, minutes, second,
                  average_pace, best_pace, average_heart_rate, maximum_heart_rate,
                  average_cadence, max_cadence, avg_stride_length_m, avg_vertical_ratio,
@@ -169272,14 +169311,14 @@ var runningRouter = router({
           FROM running_logs
           ORDER BY date DESC, id DESC
         `),
-      db.execute(sql9`
+      db.execute(sql10`
           SELECT date, sleep_score, sleep_duration, body_battery, hrv, resting_hr, pulse_ox, respiration
           FROM sleep_logs
           WHERE user_id = ${OWNER_USER_ID}
           ORDER BY date DESC
           LIMIT 120
         `),
-      db.execute(sql9`
+      db.execute(sql10`
           SELECT date, resting_hr, high_hr, hrv, avg_hr,
                  zone1_minutes, zone2_minutes, zone3_minutes, zone4_minutes, zone5_minutes
           FROM heart_rate_logs
@@ -169287,7 +169326,7 @@ var runningRouter = router({
           ORDER BY date DESC
           LIMIT 120
         `),
-      db.execute(sql9`
+      db.execute(sql10`
           SELECT date, weight, body_fat_pct, muscle_mass, bmi
           FROM body_composition
           WHERE user_id = ${OWNER_USER_ID}
@@ -169461,11 +169500,13 @@ var runningRouter = router({
   getGarminRunDetail: publicProcedure.input(z7.object({ id: z7.number().int().positive() })).query(async ({ input }) => {
     const db = await getDb();
     if (!db) return null;
-    const result = await db.execute(sql9`
+    const result = await db.execute(sql10`
         SELECT id, date, running_type, route_type, distance_km, hour, minutes, second,
                average_pace, best_pace, average_heart_rate, maximum_heart_rate,
                average_cadence, max_cadence, avg_stride_length_m, avg_vertical_ratio,
-               vertical_oscillation_cm, avg_ground_contact_time_ms, calories, garmin_details, laps, time_series
+               vertical_oscillation_cm, avg_ground_contact_time_ms, calories, garmin_details, laps, time_series,
+               running_shoes, shoes_id, temperature, humidity, wind_speed, apparent_temp, precipitation,
+               weather_code, weather_condition, weather_location, weather_observed_at, weather_source, notes
         FROM running_logs
         WHERE id = ${input.id}
         LIMIT 1
@@ -169548,7 +169589,7 @@ var runningRouter = router({
       rawFileFormat: input.sourceFormat,
       rawSampleCount: input.sampleCount
     });
-    await db.execute(sql9`
+    await db.execute(sql10`
         UPDATE running_logs
         SET garmin_details = COALESCE(garmin_details, '{}'::jsonb) || ${metadata}::jsonb
         WHERE id = ${input.runningLogId}
@@ -169611,11 +169652,11 @@ var runningRouter = router({
     if (!db) throw new Error("DB unavailable");
     let shoesId = null;
     if (input.runningShoes) {
-      const shoeRow = await db.execute(sql9`SELECT id FROM running_shoes WHERE shoes_name = ${input.runningShoes} LIMIT 1`);
+      const shoeRow = await db.execute(sql10`SELECT id FROM running_shoes WHERE shoes_name = ${input.runningShoes} LIMIT 1`);
       const found = (shoeRow.rows ?? shoeRow)[0];
       if (found) shoesId = Number(found.id);
     }
-    const result = await db.execute(sql9`
+    const result = await db.execute(sql10`
         INSERT INTO running_logs (
           date, running_type, route_type, running_shoes, shoes_id, distance_km, hour, minutes, second,
           average_pace, best_pace, average_heart_rate, maximum_heart_rate,
@@ -169727,25 +169768,25 @@ var runningRouter = router({
     if (!db) throw new Error("DB unavailable");
     const { id, ...fields } = input;
     if (fields.runningShoes !== void 0) {
-      const shoeRow = await db.execute(sql9`SELECT id FROM running_shoes WHERE shoes_name = ${fields.runningShoes} LIMIT 1`);
+      const shoeRow = await db.execute(sql10`SELECT id FROM running_shoes WHERE shoes_name = ${fields.runningShoes} LIMIT 1`);
       const found = (shoeRow.rows ?? shoeRow)[0];
       fields.shoesId = found ? Number(found.id) : null;
     }
     const setClauses = Object.entries(fields).filter(([, v]) => v !== void 0).map(([k, v]) => {
       const col = k.replace(/([A-Z])/g, "_$1").toLowerCase();
       if (k === "garminDetails" || k === "laps" || k === "timeSeries") {
-        return sql9`${sql9.raw(col)} = ${JSON.stringify(v)}::jsonb`;
+        return sql10`${sql10.raw(col)} = ${JSON.stringify(v)}::jsonb`;
       }
-      return sql9`${sql9.raw(col)} = ${v}`;
+      return sql10`${sql10.raw(col)} = ${v}`;
     });
     if (!setClauses.length) return { success: true };
-    await db.execute(sql9`UPDATE running_logs SET ${sql9.join(setClauses, sql9`, `)} WHERE id = ${id}`);
+    await db.execute(sql10`UPDATE running_logs SET ${sql10.join(setClauses, sql10`, `)} WHERE id = ${id}`);
     return { success: true };
   }),
   deleteLog: ownerProcedure.input(z7.object({ id: z7.number() })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    await db.execute(sql9`DELETE FROM running_logs WHERE id = ${input.id}`);
+    await db.execute(sql10`DELETE FROM running_logs WHERE id = ${input.id}`);
     return { success: true };
   }),
   getCrossValidation: ownerProcedure.input(z7.object({
@@ -169767,9 +169808,9 @@ var runningRouter = router({
     const db = await getDb();
     if (!db) return { body: null, baselinePaceSecPerKm: null, maxHeartRate: null, restingHeartRate: null, runTypeDistribution: [], historicalRunCount: 0, baselineRunCount: 0, historicalRuns: [] };
     const [profileRows, bodyRows, heartRows, history] = await Promise.all([
-      db.execute(sql9`SELECT height FROM user_profile WHERE user_id = ${OWNER_USER_ID} LIMIT 1`),
-      db.execute(sql9`SELECT weight, body_fat_pct, muscle_mass, date FROM body_composition WHERE user_id = ${OWNER_USER_ID} AND date <= ${todayHK()} ORDER BY date DESC LIMIT 1`),
-      db.execute(sql9`SELECT resting_hr, high_hr FROM heart_rate_logs WHERE user_id = ${OWNER_USER_ID} AND date < ${todayHK()} ORDER BY date DESC LIMIT 1`),
+      db.execute(sql10`SELECT height FROM user_profile WHERE user_id = ${OWNER_USER_ID} LIMIT 1`),
+      db.execute(sql10`SELECT weight, body_fat_pct, muscle_mass, date FROM body_composition WHERE user_id = ${OWNER_USER_ID} AND date <= ${todayHK()} ORDER BY date DESC LIMIT 1`),
+      db.execute(sql10`SELECT resting_hr, high_hr FROM heart_rate_logs WHERE user_id = ${OWNER_USER_ID} AND date < ${todayHK()} ORDER BY date DESC LIMIT 1`),
       loadRunningHistory(db)
     ]);
     const profile = (profileRows.rows ?? profileRows)[0] ?? null;
@@ -169827,12 +169868,12 @@ var runningRouter = router({
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     const [logRows, raceRows] = await Promise.all([
-      input.scope === "races" ? Promise.resolve([]) : db.execute(sql9`
+      input.scope === "races" ? Promise.resolve([]) : db.execute(sql10`
           SELECT id, date, route_type, temperature, humidity, wind_speed, apparent_temp, precipitation,
                  weather_code, weather_condition, weather_location
           FROM running_logs WHERE date BETWEEN ${input.startDate} AND ${input.endDate} ORDER BY date DESC
         `),
-      input.scope === "logs" ? Promise.resolve([]) : db.execute(sql9`
+      input.scope === "logs" ? Promise.resolve([]) : db.execute(sql10`
           SELECT id, date, temperature, humidity, wind_speed, apparent_temp, precipitation,
                  weather_code, weather_condition, weather_location
           FROM races WHERE date BETWEEN ${input.startDate} AND ${input.endDate} ORDER BY date DESC
@@ -169860,12 +169901,12 @@ var runningRouter = router({
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
     const [logRows, raceRows] = await Promise.all([
-      input.scope === "races" ? Promise.resolve([]) : db.execute(sql9`
+      input.scope === "races" ? Promise.resolve([]) : db.execute(sql10`
           SELECT id, date, route_type, temperature, humidity, wind_speed, apparent_temp, precipitation,
                  weather_code, weather_condition, weather_location
           FROM running_logs WHERE date BETWEEN ${input.startDate} AND ${input.endDate} ORDER BY date ASC
         `),
-      input.scope === "logs" ? Promise.resolve([]) : db.execute(sql9`
+      input.scope === "logs" ? Promise.resolve([]) : db.execute(sql10`
           SELECT id, date, location, temperature, humidity, wind_speed, apparent_temp, precipitation,
                  weather_code, weather_condition, weather_location
           FROM races WHERE date BETWEEN ${input.startDate} AND ${input.endDate} ORDER BY date ASC
@@ -169909,7 +169950,7 @@ var runningRouter = router({
       try {
         const sets = [];
         if (candidate.needsRouteType && input.routeType) {
-          sets.push(sql9`route_type = ${input.routeType}`);
+          sets.push(sql10`route_type = ${input.routeType}`);
           routeTypeUpdates += 1;
         }
         if (candidate.needsWeather) {
@@ -169920,24 +169961,24 @@ var runningRouter = router({
             skippedNoData += 1;
           } else {
             sets.push(
-              sql9`temperature = ${weather.temperature}`,
-              sql9`humidity = ${weather.humidity}`,
-              sql9`wind_speed = ${weather.windSpeed}`,
-              sql9`apparent_temp = ${weather.apparentTemp}`,
-              sql9`precipitation = ${weather.precipitation}`,
-              sql9`weather_code = ${weather.weatherCode}`,
-              sql9`weather_condition = ${weather.weatherCondition}`,
-              sql9`weather_location = ${weather.weatherLocation}`,
-              sql9`weather_observed_at = ${weather.weatherObservedAt}`,
-              sql9`weather_source = ${weather.weatherSource}`
+              sql10`temperature = ${weather.temperature}`,
+              sql10`humidity = ${weather.humidity}`,
+              sql10`wind_speed = ${weather.windSpeed}`,
+              sql10`apparent_temp = ${weather.apparentTemp}`,
+              sql10`precipitation = ${weather.precipitation}`,
+              sql10`weather_code = ${weather.weatherCode}`,
+              sql10`weather_condition = ${weather.weatherCondition}`,
+              sql10`weather_location = ${weather.weatherLocation}`,
+              sql10`weather_observed_at = ${weather.weatherObservedAt}`,
+              sql10`weather_source = ${weather.weatherSource}`
             );
             weatherUpdates += 1;
           }
         }
         if (!sets.length) continue;
-        sets.push(sql9`updated_at = NOW()`);
+        sets.push(sql10`updated_at = NOW()`);
         const table = candidate.kind === "log" ? "running_logs" : "races";
-        await db.execute(sql9`UPDATE ${sql9.raw(table)} SET ${sql9.join(sets, sql9`, `)} WHERE id = ${candidate.id}`);
+        await db.execute(sql10`UPDATE ${sql10.raw(table)} SET ${sql10.join(sets, sql10`, `)} WHERE id = ${candidate.id}`);
       } catch (error) {
         failures.push({ id: candidate.id, kind: candidate.kind, message: error instanceof Error ? error.message : "\u66F4\u65B0\u5931\u6557" });
       }
@@ -169994,7 +170035,7 @@ var runningRouter = router({
     const historyContext = buildRunningHistoryContext(history, { startHK: daysAgoHK(input.weeks * 7), endHK: todayHK() }, 36e3);
     const recovery = await loadRunningRecoveryDataset(db, OWNER_USER_ID, history, todayHK());
     const recoveryContext = runningContextAIText(recovery, daysAgoHK(input.weeks * 7));
-    const upcomingRaceRows = await db.execute(sql9`
+    const upcomingRaceRows = await db.execute(sql10`
         SELECT race_name, date, distance_km, location
         FROM races
         WHERE date >= ${todayHK()}
@@ -170002,7 +170043,7 @@ var runningRouter = router({
         LIMIT 10
       `);
     const upcomingRaces = upcomingRaceRows.rows ?? upcomingRaceRows;
-    const pastRaceRows = await db.execute(sql9`
+    const pastRaceRows = await db.execute(sql10`
         SELECT race_name, date, distance_km, finish_time, finish_hr, finish_min, finish_sec, is_pb, overall_place, gender_group_place, age_group_place, location, notes
         FROM races
         WHERE date < ${todayHK()}
@@ -170011,7 +170052,7 @@ var runningRouter = router({
         LIMIT 20
       `);
     const pastRaces = pastRaceRows.rows ?? pastRaceRows;
-    const activeShoeRows = await db.execute(sql9`
+    const activeShoeRows = await db.execute(sql10`
         SELECT s.shoes_name, s.brand, s.model,
           COALESCE(s.initial_km::numeric, 0) + COALESCE(SUM(r.distance_km::numeric), 0) AS total_km
         FROM running_shoes s
@@ -170103,7 +170144,7 @@ ${activeShoeSummary || "\u66AB\u7121\u8DD1\u978B\u8A18\u9304"}
   })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    const runRows = await db.execute(sql9`
+    const runRows = await db.execute(sql10`
         SELECT date, running_type, distance_km, hour, minutes, second,
                average_pace, best_pace, average_heart_rate, maximum_heart_rate,
                average_cadence, max_cadence, avg_stride_length_m, avg_vertical_ratio,
@@ -170111,29 +170152,29 @@ ${activeShoeSummary || "\u66AB\u7121\u8DD1\u978B\u8A18\u9304"}
         FROM running_logs ORDER BY date DESC LIMIT 60
       `);
     const runs = runRows.rows ?? runRows;
-    const raceRows = await db.execute(sql9`
+    const raceRows = await db.execute(sql10`
         SELECT race_name, date, distance_km, finish_hr, finish_min, finish_sec, finish_time, is_pb, overall_place, location
         FROM races ORDER BY date DESC LIMIT 30
       `);
     const allRaces = raceRows.rows ?? raceRows;
-    const bodyRows = await db.execute(sql9`
+    const bodyRows = await db.execute(sql10`
         SELECT weight, body_fat_pct, muscle_mass, bmi, bmr, visceral_fat
         FROM body_composition ORDER BY date DESC LIMIT 1
       `);
     const body = (bodyRows.rows ?? bodyRows)[0] ?? null;
-    const hrRows = await db.execute(sql9`
+    const hrRows = await db.execute(sql10`
         SELECT resting_hr, high_hr, hrv, avg_hr, zone1_minutes, zone2_minutes, zone3_minutes, zone4_minutes, zone5_minutes
         FROM heart_rate_logs ORDER BY date DESC LIMIT 1
       `);
     const hr = (hrRows.rows ?? hrRows)[0] ?? null;
-    const sleepRows = await db.execute(sql9`
+    const sleepRows = await db.execute(sql10`
         SELECT AVG(sleep_score) as avg_score, AVG(sleep_duration) as avg_duration,
                AVG(hrv) as avg_hrv, AVG(resting_hr) as avg_resting_hr,
                AVG(body_battery) as avg_battery, AVG(deep_sleep) as avg_deep
         FROM sleep_logs WHERE date >= TO_CHAR(NOW() - interval '14 days', 'YYYY-MM-DD')
       `);
     const sleep = (sleepRows.rows ?? sleepRows)[0] ?? null;
-    const shoeRows = await db.execute(sql9`
+    const shoeRows = await db.execute(sql10`
         SELECT s.shoes_name, s.brand,
           COALESCE(s.initial_km::numeric, 0) + COALESCE(SUM(r.distance_km::numeric), 0) AS total_km
         FROM running_shoes s
@@ -170256,7 +170297,7 @@ ${shoesSummary || "\u7121\u8A18\u9304"}
   getShoes: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return [];
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT s.*,
           COALESCE(s.initial_km::numeric, 0) + COALESCE(SUM(r.distance_km::numeric), 0) AS total_km,
           COALESCE(COUNT(r.id), 0) AS run_count,
@@ -170284,7 +170325,7 @@ ${shoesSummary || "\u7121\u8A18\u9304"}
   })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    await db.execute(sql9`
+    await db.execute(sql10`
         INSERT INTO running_shoes (shoes_name, brand, model, status, purchase_date, retirement_date, initial_km, max_km, notes, price, firstusedate, photo_url)
         VALUES (${input.shoesName}, ${input.brand ?? null}, ${input.model ?? null}, ${input.status ?? "Active"},
           ${input.purchaseDate ?? null}, ${input.retirementDate ?? null}, ${input.initialKm ?? 0},
@@ -170373,13 +170414,13 @@ ${shoesSummary || "\u7121\u8A18\u9304"}
   deleteShoe: ownerProcedure.input(z7.object({ id: z7.number() })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    await db.execute(sql9`DELETE FROM running_shoes WHERE id = ${input.id}`);
+    await db.execute(sql10`DELETE FROM running_shoes WHERE id = ${input.id}`);
     return { success: true };
   }),
   getShoeRunHistory: publicProcedure.input(z7.object({ shoeId: z7.number().optional(), shoeName: z7.string().optional() })).query(async ({ input }) => {
     const db = await getDb();
     if (!db) return [];
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT id, date, distance_km, hour, minutes, second, average_pace, average_heart_rate,
                average_cadence, calories, running_type, notes
         FROM running_logs
@@ -170394,7 +170435,7 @@ ${shoesSummary || "\u7121\u8A18\u9304"}
   getRaces: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return [];
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT id, race_name, date, distance_km, location, registration, bib_no, is_pb,
           finish_time, finish_hr, finish_min, finish_sec, target_hr, target_min, target_sec,
           overall_place, age_group_place, gender_group_place, running_shoes, shoes_id,
@@ -170439,7 +170480,7 @@ ${shoesSummary || "\u7121\u8A18\u9304"}
   })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    await db.execute(sql9`
+    await db.execute(sql10`
         INSERT INTO races (race_name, date, distance_km, location, registration, bib_no, is_pb, finish_time,
           finish_hr, finish_min, finish_sec, target_hr, target_min, target_sec,
           overall_place, age_group_place, gender_group_place, running_shoes, shoes_id,
@@ -170628,13 +170669,13 @@ ${shoesSummary || "\u7121\u8A18\u9304"}
   deleteRace: ownerProcedure.input(z7.object({ id: z7.number() })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    await db.execute(sql9`DELETE FROM races WHERE id = ${input.id}`);
+    await db.execute(sql10`DELETE FROM races WHERE id = ${input.id}`);
     return { success: true };
   }),
   getPBs: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return [];
-    const rows = await db.execute(sql9`
+    const rows = await db.execute(sql10`
         SELECT DISTINCT ON (distance_km) distance_km, race_name, date, finish_time,
           finish_hr, finish_min, finish_sec, location
         FROM races
@@ -170648,14 +170689,14 @@ ${shoesSummary || "\u7121\u8A18\u9304"}
   getRacesEnriched: publicProcedure.query(async () => {
     const db = await getDb();
     if (!db) return [];
-    const raceRows = await db.execute(sql9`SELECT * FROM races ORDER BY date DESC`);
+    const raceRows = await db.execute(sql10`SELECT * FROM races ORDER BY date DESC`);
     const races3 = raceRows.rows ?? raceRows;
     const enriched = await Promise.all(races3.map(async (race) => {
       if (!race.date || !race.distance_km) return { ...race, runLog: null };
       const distKm = parseFloat(race.distance_km);
       const minDist = distKm * 0.9;
       const maxDist = distKm * 1.1;
-      const logRows = await db.execute(sql9`
+      const logRows = await db.execute(sql10`
           SELECT id, date, distance_km, average_pace, best_pace, average_heart_rate, maximum_heart_rate, average_cadence,
                  running_shoes, hour, minutes, second, calories, running_type,
                  max_cadence, avg_stride_length_m, avg_vertical_ratio, vertical_oscillation_cm,
@@ -170674,12 +170715,12 @@ ${shoesSummary || "\u7121\u8A18\u9304"}
   analyzeRace: ownerProcedure.input(z7.object({ raceId: z7.number() })).mutation(async ({ input }) => {
     const db = await getDb();
     if (!db) throw new Error("DB unavailable");
-    const raceRows = await db.execute(sql9`SELECT id, race_name, date::text AS date, distance_km, location, is_pb, finish_time,
+    const raceRows = await db.execute(sql10`SELECT id, race_name, date::text AS date, distance_km, location, is_pb, finish_time,
         overall_place, gender_group_place, age_group_place, temperature, humidity, wind_speed, weather_source, weather_observed_at
         FROM races WHERE id = ${input.raceId} LIMIT 1`);
     const race = (raceRows.rows ?? raceRows)[0];
     if (!race) throw new Error("Race not found");
-    const pbRows = await db.execute(sql9`
+    const pbRows = await db.execute(sql10`
         SELECT distance_km, finish_time FROM races
         WHERE is_pb = true AND finish_time IS NOT NULL
           AND date < ${race.date} AND date < ${todayHK()} AND id <> ${input.raceId}
@@ -170743,7 +170784,7 @@ ${recoveryContext}
     const ext = input.mimeType.includes("png") ? "png" : "jpg";
     const key = `running-photos/${OWNER_USER_ID}/${input.runningLogId}/${nanoid2()}.${ext}`;
     const { url } = await storagePut(key, buffer, input.mimeType);
-    const existing = await db.select({ cnt: sql9`COUNT(*)` }).from(runningLogPhotos).where(and4(eq5(runningLogPhotos.runningLogId, input.runningLogId), eq5(runningLogPhotos.userId, OWNER_USER_ID)));
+    const existing = await db.select({ cnt: sql10`COUNT(*)` }).from(runningLogPhotos).where(and4(eq5(runningLogPhotos.runningLogId, input.runningLogId), eq5(runningLogPhotos.userId, OWNER_USER_ID)));
     const sortOrder = Number(existing[0]?.cnt ?? 0);
     await db.insert(runningLogPhotos).values({ userId: OWNER_USER_ID, runningLogId: input.runningLogId, photoUrl: url, fileKey: key, caption: input.caption, sortOrder });
     return { url, key };
@@ -170851,7 +170892,7 @@ var stepsRouter = router({
     const ext = input.mimeType.includes("png") ? "png" : "jpg";
     const key = `step-photos/${OWNER_USER_ID}/${input.stepLogId}/${nanoid2()}.${ext}`;
     const { url } = await storagePut(key, buffer, input.mimeType);
-    const existing = await db.select({ cnt: sql9`COUNT(*)` }).from(stepLogPhotos).where(and4(eq5(stepLogPhotos.stepLogId, input.stepLogId), eq5(stepLogPhotos.userId, OWNER_USER_ID)));
+    const existing = await db.select({ cnt: sql10`COUNT(*)` }).from(stepLogPhotos).where(and4(eq5(stepLogPhotos.stepLogId, input.stepLogId), eq5(stepLogPhotos.userId, OWNER_USER_ID)));
     const sortOrder = Number(existing[0]?.cnt ?? 0);
     await db.insert(stepLogPhotos).values({ userId: OWNER_USER_ID, stepLogId: input.stepLogId, photoUrl: url, fileKey: key, caption: input.caption, sortOrder });
     return { url, key };
@@ -170870,7 +170911,7 @@ var stepsRouter = router({
     if (!db) throw new Error("DB unavailable");
     const stepsToFill = await db.select().from(dailySteps).where(and4(
       eq5(dailySteps.userId, OWNER_USER_ID),
-      sql9`${dailySteps.steps} > 0`
+      sql10`${dailySteps.steps} > 0`
     )).orderBy(dailySteps.date);
     if (stepsToFill.length === 0) return { updated: 0 };
     const bodyRecords = await db.select({
@@ -170878,7 +170919,7 @@ var stepsRouter = router({
       weight: bodyComposition.weight
     }).from(bodyComposition).where(and4(
       eq5(bodyComposition.userId, OWNER_USER_ID),
-      sql9`${bodyComposition.weight} IS NOT NULL`
+      sql10`${bodyComposition.weight} IS NOT NULL`
     )).orderBy(bodyComposition.date);
     let updated = 0;
     for (const step of stepsToFill) {
@@ -170926,7 +170967,7 @@ var bloodPressureRouter = router({
     const sinceDate = /* @__PURE__ */ new Date(sinceStr + "T00:00:00+08:00");
     return db.select().from(bloodPressureLogs).where(and4(
       eq5(bloodPressureLogs.userId, OWNER_USER_ID),
-      sql9`${bloodPressureLogs.measuredAt} >= ${sinceDate}`
+      sql10`${bloodPressureLogs.measuredAt} >= ${sinceDate}`
     )).orderBy(desc2(bloodPressureLogs.measuredAt));
   }),
   add: ownerProcedure.input(z7.object({
@@ -171167,7 +171208,7 @@ async function createContext(opts) {
 }
 
 // server/reminderHandler.ts
-import { gte as gte3, sql as sql10 } from "drizzle-orm";
+import { gte as gte3, sql as sql11 } from "drizzle-orm";
 async function dailyReminderHandler(req, res) {
   try {
     const user = await sdk.authenticateRequest(req);
@@ -171181,8 +171222,8 @@ async function dailyReminderHandler(req, res) {
     const today = (/* @__PURE__ */ new Date()).toISOString().split("T")[0];
     const todayStart = new Date(today);
     const [todayMeals, todayWorkouts, todayBody, todaySleepLogs] = await Promise.all([
-      db.select().from(mealLogs).where(sql10`${mealLogs.loggedAt} >= ${today}`).limit(1),
-      db.select().from(workoutSessions).where(sql10`${workoutSessions.startTime} >= ${todayStart}`).limit(1),
+      db.select().from(mealLogs).where(sql11`${mealLogs.loggedAt} >= ${today}`).limit(1),
+      db.select().from(workoutSessions).where(sql11`${workoutSessions.startTime} >= ${todayStart}`).limit(1),
       db.select().from(bodyComposition).where(gte3(bodyComposition.date, today)).limit(1),
       db.select().from(sleepLogs).where(gte3(sleepLogs.date, today)).limit(1)
     ]);

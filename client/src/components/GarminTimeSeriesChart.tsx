@@ -1,9 +1,20 @@
-import { useMemo, useState } from "react";
-import { Activity, Gauge, HeartPulse, Mountain, Zap, type LucideIcon } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import {
+  Activity,
+  Gauge,
+  HeartPulse,
+  Mountain,
+  RotateCcw,
+  SlidersHorizontal,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  Brush,
   CartesianGrid,
+  ComposedChart,
   Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   type TooltipProps,
@@ -13,36 +24,23 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import GarminRouteAnalysis from "@/components/GarminRouteAnalysis";
+import {
+  buildDisplayPoints,
+  clampElapsedRange,
+  formatElapsed,
+  formatMetricValue,
+  fullElapsedRange,
+  getMetricValue,
+  normalizeTimeSeries,
+  pointsInElapsedRange,
+  rawMetricDomain,
+  summarizeMetrics,
+  type ChartAxis,
+  type ChartMetric,
+  type DisplayPoint,
+  type ElapsedRange,
+} from "@/lib/garminChartAnalysis";
 import { cn } from "@/lib/utils";
-
-const MAX_DISPLAY_POINTS = 720;
-
-type ChartMetric = "pace" | "heartRate" | "cadence" | "power" | "altitude";
-
-type GarminTimePoint = {
-  elapsedSec: number;
-  timestamp?: string;
-  distanceKm?: number;
-  paceSecPerKm?: number;
-  heartRate?: number;
-  cadence?: number;
-  power?: number;
-  altitudeM?: number;
-};
-
-type ChartPoint = GarminTimePoint & {
-  axisValue: number;
-  metricValue?: number;
-};
-
-type MetricOption = {
-  key: ChartMetric;
-  label: string;
-  axisLabel: string;
-  color: string;
-  activeClassName: string;
-  Icon: LucideIcon;
-};
 
 export interface GarminTimeSeriesChartProps {
   timeSeries: Array<Record<string, unknown>>;
@@ -50,193 +48,76 @@ export interface GarminTimeSeriesChartProps {
   className?: string;
 }
 
+type MetricOption = {
+  key: ChartMetric;
+  zh: string;
+  en: string;
+  unit: string;
+  color: string;
+  activeClassName: string;
+  Icon: LucideIcon;
+};
 const METRIC_OPTIONS: readonly MetricOption[] = [
   {
     key: "pace",
-    label: "配速",
-    axisLabel: "配速（分／公里）",
-    color: "var(--chart-3)",
-    activeClassName:
-      "border-sky-600 bg-sky-600 text-white hover:bg-sky-700 dark:border-sky-400 dark:bg-sky-400 dark:text-slate-950 dark:hover:bg-sky-300",
+    zh: "配速",
+    en: "Pace",
+    unit: "min/km",
+    color: "#0284c7",
+    activeClassName: "border-sky-600 bg-sky-600 text-white hover:bg-sky-700",
     Icon: Activity,
   },
   {
     key: "heartRate",
-    label: "心率",
-    axisLabel: "心率（bpm）",
-    color: "var(--color-heart)",
-    activeClassName:
-      "border-rose-600 bg-rose-600 text-white hover:bg-rose-700 dark:border-rose-400 dark:bg-rose-400 dark:text-slate-950 dark:hover:bg-rose-300",
+    zh: "心率",
+    en: "Heart rate",
+    unit: "bpm",
+    color: "#e11d48",
+    activeClassName: "border-rose-600 bg-rose-600 text-white hover:bg-rose-700",
     Icon: HeartPulse,
   },
   {
     key: "cadence",
-    label: "步頻",
-    axisLabel: "步頻（spm）",
-    color: "var(--chart-5)",
-    activeClassName: "border-violet-600 bg-violet-600 text-white hover:bg-violet-700 dark:border-violet-400 dark:bg-violet-400 dark:text-slate-950 dark:hover:bg-violet-300",
+    zh: "步頻",
+    en: "Cadence",
+    unit: "spm",
+    color: "#7c3aed",
+    activeClassName:
+      "border-violet-600 bg-violet-600 text-white hover:bg-violet-700",
     Icon: Gauge,
   },
   {
     key: "power",
-    label: "功率",
-    axisLabel: "功率（W）",
-    color: "var(--chart-1)",
-    activeClassName: "border-amber-600 bg-amber-600 text-white hover:bg-amber-700 dark:border-amber-400 dark:bg-amber-400 dark:text-slate-950 dark:hover:bg-amber-300",
+    zh: "功率",
+    en: "Power",
+    unit: "W",
+    color: "#b45309",
+    activeClassName:
+      "border-amber-700 bg-amber-700 text-white hover:bg-amber-800",
     Icon: Zap,
   },
   {
     key: "altitude",
-    label: "海拔",
-    axisLabel: "海拔（m）",
-    color: "var(--chart-2)",
-    activeClassName:
-      "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 dark:border-emerald-400 dark:bg-emerald-400 dark:text-slate-950 dark:hover:bg-emerald-300",
+    zh: "海拔",
+    en: "Altitude",
+    unit: "m",
+    color: "#0f766e",
+    activeClassName: "border-teal-700 bg-teal-700 text-white hover:bg-teal-800",
     Icon: Mountain,
   },
 ];
 
-function toFiniteNumber(value: unknown): number | undefined {
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? value : undefined;
-  }
-
-  if (typeof value === "string" && value.trim() !== "") {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-
-  return undefined;
-}
-
-function toOptionalText(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== ""
-    ? value.trim()
-    : undefined;
-}
-
-function toNonNegativeNumber(value: unknown): number | undefined {
-  const parsed = toFiniteNumber(value);
-  return parsed !== undefined && parsed >= 0 ? parsed : undefined;
-}
-
-function toPositiveNumber(value: unknown): number | undefined {
-  const parsed = toFiniteNumber(value);
-  return parsed !== undefined && parsed > 0 ? parsed : undefined;
-}
-
-function normalizeTimeSeries(
-  timeSeries: Array<Record<string, unknown>>
-): GarminTimePoint[] {
-  return timeSeries.flatMap(sample => {
-    const elapsedSec = toNonNegativeNumber(sample.elapsedSec);
-    if (elapsedSec === undefined) return [];
-
-    return [
-      {
-        elapsedSec,
-        timestamp: toOptionalText(sample.timestamp),
-        distanceKm: toNonNegativeNumber(sample.distanceKm),
-        paceSecPerKm: toPositiveNumber(sample.paceSecPerKm),
-        heartRate: toPositiveNumber(sample.heartRate),
-        cadence: toPositiveNumber(sample.cadence),
-        power: toPositiveNumber(sample.power),
-        altitudeM: toFiniteNumber(sample.altitudeM),
-      },
-    ];
-  });
-}
-
-function getMetricValue(
-  point: GarminTimePoint,
-  metric: ChartMetric
-): number | undefined {
-  if (metric === "pace") return point.paceSecPerKm;
-  if (metric === "heartRate") return point.heartRate;
-  if (metric === "cadence") return point.cadence;
-  if (metric === "power") return point.power;
-  return point.altitudeM;
-}
-
-/**
- * Keeps chart rendering responsive for dense FIT exports. In addition to evenly
- * spaced points, it protects the first and last valid value of every supported
- * metric so occasional heart-rate or altitude readings are not sampled away.
- */
-function samplePoints(points: GarminTimePoint[]): GarminTimePoint[] {
-  if (points.length <= MAX_DISPLAY_POINTS) return points;
-
-  const lastIndex = points.length - 1;
-  const protectedIndexes = new Set<number>([0, lastIndex]);
-
-  for (const metric of ["pace", "heartRate", "cadence", "power", "altitude"] as const) {
-    let firstValueIndex: number | undefined;
-    let lastValueIndex: number | undefined;
-
-    points.forEach((point, index) => {
-      if (getMetricValue(point, metric) === undefined) return;
-      firstValueIndex ??= index;
-      lastValueIndex = index;
-    });
-
-    if (firstValueIndex !== undefined) protectedIndexes.add(firstValueIndex);
-    if (lastValueIndex !== undefined) protectedIndexes.add(lastValueIndex);
-  }
-
-  const availableEvenlySpacedSlots = MAX_DISPLAY_POINTS - protectedIndexes.size;
-  const selectedIndexes = new Set(protectedIndexes);
-
-  for (let slot = 0; slot < availableEvenlySpacedSlots; slot += 1) {
-    const position =
-      availableEvenlySpacedSlots === 1
-        ? 0.5
-        : slot / (availableEvenlySpacedSlots - 1);
-    selectedIndexes.add(Math.round(position * lastIndex));
-  }
-
-  return Array.from(selectedIndexes)
-    .sort((first, second) => first - second)
-    .map(index => points[index]);
-}
-
-function formatElapsed(seconds: number): string {
-  const safeSeconds = Math.max(0, Math.round(seconds));
-  const minutes = Math.floor(safeSeconds / 60);
-  const remainingSeconds = safeSeconds % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
-}
-
-function formatPace(secondsPerKm: number): string {
-  return `${formatElapsed(secondsPerKm)} ／km`;
-}
-
-function formatDistance(distanceKm: number): string {
-  const decimals = distanceKm < 10 ? 1 : 0;
-  return `${distanceKm.toFixed(decimals)} km`;
-}
-
-function formatMetricValue(metric: ChartMetric, value: number): string {
-  if (metric === "pace") return formatPace(value);
-  if (metric === "heartRate") return `${Math.round(value)} bpm`;
-  if (metric === "cadence") return `${Math.round(value)} spm`;
-  if (metric === "power") return `${Math.round(value)} W`;
-  return `${value.toFixed(1)} m`;
-}
-
-function formatMetricTick(metric: ChartMetric, value: number): string {
-  if (metric === "pace") return formatPace(value);
-  if (metric === "power") return `${Math.round(value)} W`;
-  if (metric === "heartRate") return `${Math.round(value)}`;
-  return `${Math.round(value)}`;
-}
-
-function formatTimestamp(timestamp?: string): string | undefined {
+function formatTimestamp(
+  timestamp: string | undefined,
+  isZh: boolean
+): string | undefined {
   if (!timestamp) return undefined;
-
+  // Only timezone-qualified instants are rendered; ambiguous strings must not
+  // silently use the browser's local timezone or masquerade as Hong Kong time.
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp)) return undefined;
   const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return timestamp;
-
-  return date.toLocaleTimeString("zh-HK", {
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toLocaleTimeString(isZh ? "zh-HK" : "en-GB", {
     timeZone: "Asia/Hong_Kong",
     hour: "2-digit",
     minute: "2-digit",
@@ -244,38 +125,6 @@ function formatTimestamp(timestamp?: string): string | undefined {
     hourCycle: "h23",
   });
 }
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function hasOptionalFiniteNumber(value: unknown): boolean {
-  return value === undefined || toFiniteNumber(value) !== undefined;
-}
-
-function isChartPoint(value: unknown): value is ChartPoint {
-  if (!isRecord(value)) return false;
-
-  return (
-    toFiniteNumber(value.elapsedSec) !== undefined &&
-    toFiniteNumber(value.axisValue) !== undefined &&
-    hasOptionalFiniteNumber(value.distanceKm) &&
-    hasOptionalFiniteNumber(value.paceSecPerKm) &&
-    hasOptionalFiniteNumber(value.heartRate) &&
-    hasOptionalFiniteNumber(value.cadence) &&
-    hasOptionalFiniteNumber(value.power) &&
-    hasOptionalFiniteNumber(value.altitudeM) &&
-    hasOptionalFiniteNumber(value.metricValue) &&
-    (value.timestamp === undefined || typeof value.timestamp === "string")
-  );
-}
-
-type GarminChartTooltipProps = Pick<
-  TooltipProps<number, string>,
-  "active" | "payload"
-> & {
-  selectedMetric: ChartMetric;
-};
 
 function TooltipRow({
   label,
@@ -299,54 +148,104 @@ function TooltipRow({
   );
 }
 
+type GarminChartTooltipProps = Pick<
+  TooltipProps<number, string>,
+  "active" | "payload"
+> & {
+  metrics: readonly MetricOption[];
+  isZh: boolean;
+};
 function GarminChartTooltip({
   active,
   payload,
-  selectedMetric,
+  metrics,
+  isZh,
 }: GarminChartTooltipProps) {
   if (!active || !payload?.length) return null;
-
-  const rawPoint: unknown = payload[0]?.payload;
-  if (!isChartPoint(rawPoint) || rawPoint.metricValue === undefined)
-    return null;
-
-  const selectedOption = METRIC_OPTIONS.find(
-    option => option.key === selectedMetric
-  );
-  const timestamp = formatTimestamp(rawPoint.timestamp);
-
+  const point = payload.find(entry => entry.payload && !entry.payload.gapMarker)
+    ?.payload as DisplayPoint | undefined;
+  if (!point || !Number.isFinite(point.elapsedSec)) return null;
+  const timestamp = formatTimestamp(point.timestamp, isZh);
   return (
-    <div className="min-w-48 rounded-xl border border-border bg-popover/95 px-3 py-2.5 text-xs text-popover-foreground shadow-lg backdrop-blur">
-      <p className="mb-1.5 border-b border-border pb-1.5 font-semibold text-foreground">
-        已過時間 {formatElapsed(rawPoint.elapsedSec)}
+    <div className="min-w-52 rounded-2xl border border-border bg-popover/95 p-3 text-xs text-popover-foreground shadow-lg backdrop-blur">
+      <p className="mb-2 border-b border-border pb-2 font-bold">
+        {isZh ? "已過時間" : "Elapsed"} {formatElapsed(point.elapsedSec)}
       </p>
-      <div className="space-y-0.5">
-        {timestamp && <TooltipRow label="記錄時間" value={timestamp} />}
-        {rawPoint.distanceKm !== undefined && (
-          <TooltipRow
-            label="距離"
-            value={formatDistance(rawPoint.distanceKm)}
-          />
-        )}
+      {timestamp && (
         <TooltipRow
-          label={selectedOption?.label ?? "指標"}
-          value={formatMetricValue(selectedMetric, rawPoint.metricValue)}
-          color={selectedOption?.color}
+          label={isZh ? "香港記錄時間" : "Recorded · Hong Kong"}
+          value={timestamp}
         />
-        {selectedMetric !== "heartRate" && rawPoint.heartRate !== undefined && (
-          <TooltipRow
-            label="心率"
-            value={`${Math.round(rawPoint.heartRate)} bpm`}
-          />
-        )}
-        {selectedMetric !== "altitude" && rawPoint.altitudeM !== undefined && (
-          <TooltipRow
-            label="海拔"
-            value={`${rawPoint.altitudeM.toFixed(1)} m`}
-          />
-        )}
-      </div>
+      )}
+      <TooltipRow
+        label={isZh ? "實測距離" : "Measured distance"}
+        value={
+          point.distanceKm === null ? "—" : `${point.distanceKm.toFixed(3)} km`
+        }
+      />
+      {metrics.map(option => (
+        <TooltipRow
+          key={option.key}
+          label={isZh ? option.zh : option.en}
+          value={formatMetricValue(
+            option.key,
+            getMetricValue(point, option.key)
+          )}
+          color={option.color}
+        />
+      ))}
+      <p className="mt-2 border-t border-border pt-2 text-[10px] text-muted-foreground">
+        {isZh ? "原始單位；— 表示未有讀數" : "Raw units; — means no reading"}
+      </p>
     </div>
+  );
+}
+
+/** Native numeric controls provide an exact keyboard/touch alternative to Brush. */
+function RangeNumberInput({
+  id,
+  label,
+  value,
+  min,
+  max,
+  onChange,
+  describedBy,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+  describedBy: string;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  return (
+    <label
+      htmlFor={id}
+      className="min-w-0 flex-1 text-xs font-medium text-muted-foreground"
+    >
+      {label}
+      <input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        min={min}
+        max={max}
+        step="any"
+        value={draft}
+        aria-describedby={describedBy}
+        className="mt-1.5 h-10 w-full rounded-xl border border-border bg-card px-3 text-sm font-semibold tabular-nums text-foreground outline-none focus-visible:border-teal-600 focus-visible:ring-2 focus-visible:ring-teal-600/30"
+        onChange={event => {
+          const next = event.target.value;
+          setDraft(next);
+          if (next.trim() && Number.isFinite(Number(next)))
+            onChange(Number(next));
+        }}
+        onBlur={() => setDraft(String(value))}
+      />
+    </label>
   );
 }
 
@@ -355,254 +254,759 @@ export default function GarminTimeSeriesChart({
   runLabel,
   className,
 }: GarminTimeSeriesChartProps) {
-  const [selectedMetric, setSelectedMetric] = useState<ChartMetric>("pace");
-
+  const { i18n } = useTranslation();
+  // The actual application language is `zh`; also support regional variants.
+  const isZh = (i18n.resolvedLanguage ?? i18n.language ?? "zh")
+    .toLowerCase()
+    .startsWith("zh");
+  const text = (zh: string, en: string) => (isZh ? zh : en);
+  const id = useId();
+  const [selectedMetrics, setSelectedMetrics] = useState<ChartMetric[]>([
+    "pace",
+    "heartRate",
+  ]);
+  const [requestedAxis, setRequestedAxis] = useState<ChartAxis>("time");
+  const [selection, setSelection] = useState<ElapsedRange | null>(null);
   const normalizedPoints = useMemo(
     () => normalizeTimeSeries(timeSeries),
     [timeSeries]
   );
-  const displayedPoints = useMemo(
-    () => samplePoints(normalizedPoints),
+  const fullRange = useMemo(
+    () => fullElapsedRange(normalizedPoints),
     [normalizedPoints]
   );
-  const usesDistanceAxis = normalizedPoints.some(
-    point => point.distanceKm !== undefined
+  const fullSummary = useMemo(
+    () => summarizeMetrics(normalizedPoints),
+    [normalizedPoints]
   );
-  const selectedOption =
-    METRIC_OPTIONS.find(option => option.key === selectedMetric) ??
-    METRIC_OPTIONS[0];
-  const SelectedMetricIcon = selectedOption.Icon;
-
-  const chartData = useMemo((): ChartPoint[] => {
-    let latestDistanceKm = 0;
-
-    return displayedPoints.map(point => {
-      if (point.distanceKm !== undefined) latestDistanceKm = point.distanceKm;
-
-      return {
-        ...point,
-        axisValue: usesDistanceAxis ? latestDistanceKm : point.elapsedSec,
-        metricValue: getMetricValue(point, selectedMetric),
-      };
-    });
-  }, [displayedPoints, selectedMetric, usesDistanceAxis]);
-
-  const metricPointCount = chartData.filter(
-    point => point.metricValue !== undefined
+  const distancePointCount = useMemo(
+    () => normalizedPoints.filter(point => point.distanceKm !== null).length,
+    [normalizedPoints]
+  );
+  const axis: ChartAxis =
+    requestedAxis === "distance" && distancePointCount > 0
+      ? "distance"
+      : "time";
+  const range = selection ? clampElapsedRange(selection, fullRange) : fullRange;
+  const selectedOptions = METRIC_OPTIONS.filter(option =>
+    selectedMetrics.includes(option.key)
+  );
+  const normalizedMode = selectedMetrics.length >= 3;
+  // ALL full-resolution raw samples feed segment statistics, including those
+  // excluded from distance display. Display sampling never feeds analysis.
+  const segmentPoints = useMemo(
+    () => pointsInElapsedRange(normalizedPoints, range),
+    [normalizedPoints, range[0], range[1]]
+  );
+  const segmentSummary = useMemo(
+    () => summarizeMetrics(segmentPoints),
+    [segmentPoints]
+  );
+  const chartData = useMemo(
+    () =>
+      buildDisplayPoints(
+        segmentPoints,
+        axis,
+        selectedMetrics,
+        fullSummary,
+        normalizedMode
+      ),
+    [segmentPoints, axis, selectedMetrics, fullSummary, normalizedMode]
+  );
+  const overviewData = useMemo(
+    () =>
+      buildDisplayPoints(
+        normalizedPoints,
+        axis,
+        selectedMetrics,
+        fullSummary,
+        normalizedMode
+      ),
+    [normalizedPoints, axis, selectedMetrics, fullSummary, normalizedMode]
+  );
+  const measuredDisplayCount = chartData.filter(
+    point => !point.gapMarker
   ).length;
-  const isSampled = normalizedPoints.length > MAX_DISPLAY_POINTS;
+  const excludedDistanceCount =
+    axis === "distance"
+      ? segmentPoints.filter(point => point.distanceKm === null).length
+      : 0;
+  const gapMarkerCount = chartData.length - measuredDisplayCount;
+  const metricEndpoints = useMemo(
+    () =>
+      Object.fromEntries(
+        selectedMetrics.map(metric => {
+          const valid = chartData.filter(
+            point => !point.gapMarker && getMetricValue(point, metric) !== null
+          );
+          return [metric, [valid[0], valid[valid.length - 1]]];
+        })
+      ) as Partial<Record<ChartMetric, Array<DisplayPoint | undefined>>>,
+    [chartData, selectedMetrics]
+  );
+  const hasMetricData = selectedMetrics.some(
+    metric => metricEndpoints[metric]?.[0] !== undefined
+  );
+  const rangeIsFull = range[0] === fullRange[0] && range[1] === fullRange[1];
+
+  useEffect(() => setSelection(null), [timeSeries]);
+
+  const firstAfterStart = overviewData.findIndex(
+    point => point.elapsedSec >= range[0]
+  );
+  const brushStartIndex =
+    range[0] <= fullRange[0]
+      ? 0
+      : firstAfterStart >= 0
+        ? firstAfterStart
+        : Math.max(0, overviewData.length - 1);
+  let brushEndIndex = overviewData.length - 1;
+  if (range[1] < fullRange[1]) {
+    const nextIndex = overviewData.findIndex(
+      point => point.elapsedSec > range[1]
+    );
+    if (nextIndex >= 0)
+      brushEndIndex = Math.max(brushStartIndex, nextIndex - 1);
+  }
+  const updateBrush = ({
+    startIndex,
+    endIndex,
+  }: {
+    startIndex?: number;
+    endIndex?: number;
+  }) => {
+    if (
+      startIndex === undefined ||
+      endIndex === undefined ||
+      !overviewData[startIndex] ||
+      !overviewData[endIndex]
+    )
+      return;
+    setSelection(
+      clampElapsedRange(
+        [
+          startIndex === 0 ? fullRange[0] : overviewData[startIndex].elapsedSec,
+          endIndex === overviewData.length - 1
+            ? fullRange[1]
+            : overviewData[endIndex].elapsedSec,
+        ],
+        fullRange
+      )
+    );
+  };
+  const metricName = (option: MetricOption) => (isZh ? option.zh : option.en);
+  const axisName =
+    axis === "distance"
+      ? text("距離（km）", "Distance (km)")
+      : text("經過時間（mm:ss）", "Elapsed time (mm:ss)");
+  const axisTick = (value: number) =>
+    axis === "distance" ? `${value.toFixed(2)} km` : formatElapsed(value);
+  const renderMetricDot = (
+    props: { cx?: number; cy?: number; index?: number; payload?: DisplayPoint },
+    option: MetricOption
+  ) => {
+    const { cx, cy, payload: point, index } = props;
+    if (
+      !point ||
+      point.gapMarker ||
+      getMetricValue(point, option.key) === null ||
+      !Number.isFinite(cx) ||
+      !Number.isFinite(cy)
+    )
+      return <g />;
+    const endpoint = metricEndpoints[option.key]?.includes(point);
+    const isolated =
+      index !== undefined &&
+      (index === 0 || chartData[index - 1].plot[option.key] === null) &&
+      (index === chartData.length - 1 ||
+        chartData[index + 1].plot[option.key] === null);
+    return endpoint || isolated ? (
+      <circle
+        cx={cx}
+        cy={cy}
+        r={isolated ? 3.5 : 2.5}
+        fill={option.color}
+        stroke="var(--card)"
+        strokeWidth={1.5}
+      />
+    ) : (
+      <g />
+    );
+  };
 
   return (
     <section
       className={cn(
-        "overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-sm",
+        "overflow-hidden rounded-3xl border border-border bg-card text-card-foreground shadow-sm",
         className
       )}
     >
-      <header className="border-b border-border bg-gradient-to-br from-sky-500/10 via-transparent to-emerald-500/10 px-4 py-4 sm:px-5">
+      <header className="border-b border-border bg-gradient-to-br from-slate-500/10 via-transparent to-teal-500/10 p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-500/15 text-sky-700 dark:text-sky-300">
-              <Activity className="h-5 w-5" aria-hidden="true" />
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-900 text-teal-300">
+              <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-sky-700 dark:text-sky-300">
-                Garmin 跑步時間序列
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-teal-700 dark:text-teal-300">
+                {text("Garmin 跑步時間序列", "Garmin · Run studio")}
               </p>
-              <h3 className="mt-0.5 truncate text-base font-bold text-foreground">
-                {runLabel ? `${runLabel} · 跑步曲線` : "單次跑步數據曲線"}
+              <h3 className="mt-1 truncate text-base font-bold">
+                {runLabel
+                  ? `${runLabel} · ${text("跑步曲線", "Run curves")}`
+                  : text("單次跑步數據曲線", "Single-run data curves")}
               </h3>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                切換檢視逐段配速、心率與海拔變化。資料來源：已核對的 Garmin 原始檔。
+                {text(
+                  "疊加指標、切換座標軸，直接在圖中選取區間。資料來源：已核對的 Garmin 原始檔。",
+                  "Overlay metrics, switch axes and select a segment in the chart. Source: reviewed Garmin raw file."
+                )}
               </p>
             </div>
           </div>
           <Badge
             variant="outline"
-            className="w-fit border-sky-300/70 bg-card/70 text-sky-800 dark:border-sky-400/30 dark:bg-sky-400/10 dark:text-sky-200"
+            className="w-fit shrink-0 rounded-full border-teal-500/25 bg-teal-500/5 text-teal-800 dark:text-teal-200"
           >
-            {timeSeries.length.toLocaleString()} 筆樣本
+            {timeSeries.length.toLocaleString()}{" "}
+            {text("筆原始樣本", "raw samples")}
           </Badge>
         </div>
       </header>
 
-      {normalizedPoints.length === 0 ? (
-        <div className="flex min-h-56 flex-col items-center justify-center px-5 py-10 text-center">
-          <Activity
-            className="mb-3 h-8 w-8 text-muted-foreground/70"
-            aria-hidden="true"
-          />
-          <p className="text-sm font-semibold text-foreground">
-            暫無可顯示的時間序列資料
-          </p>
-          <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
-            請確認原始 FIT／CSV／GPX／TCX 已包含有效的
-            elapsedSec（經過秒數）欄位，再重新匯入這筆跑步。
-          </p>
-        </div>
-      ) : (
-        <div className="p-4 sm:p-5">
-          <div className="flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-center lg:justify-between">
-            <div
-              className="flex flex-wrap gap-2"
-              role="group"
-              aria-label="選擇要顯示的跑步指標"
-            >
-              {METRIC_OPTIONS.map(option => {
-                const isSelected = selectedMetric === option.key;
-                const OptionIcon = option.Icon;
-
-                return (
-                  <Button
-                    key={option.key}
-                    type="button"
-                    variant={isSelected ? "default" : "outline"}
-                    size="sm"
-                    aria-pressed={isSelected}
-                    aria-label={`顯示${option.label}圖表`}
-                    className={cn(
-                      "h-8 rounded-lg px-3 transition-transform active:scale-[0.97]",
-                      isSelected
-                        ? option.activeClassName
-                        : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground"
-                    )}
-                    onClick={() => setSelectedMetric(option.key)}
-                  >
-                    <OptionIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                    {option.label}
-                  </Button>
-                );
-              })}
-            </div>
-
-            <p className="text-xs text-muted-foreground">
-              {isSampled
-                ? `為維持流暢度，顯示 ${displayedPoints.length.toLocaleString()}／${normalizedPoints.length.toLocaleString()} 筆（保留首尾資料）`
-                : `顯示全部 ${displayedPoints.length.toLocaleString()} 筆時間序列資料`}
+      <div className="p-4 sm:p-5">
+        {!normalizedPoints.length ? (
+          <div className="flex min-h-56 flex-col items-center justify-center px-5 py-10 text-center">
+            <Activity
+              className="mb-3 h-8 w-8 text-muted-foreground/70"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-semibold">
+              {text("暫無可顯示的時間序列資料", "No usable time-series data")}
+            </p>
+            <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
+              {text(
+                "請確認原始 FIT／CSV／GPX／TCX 包含有效 elapsedSec（經過秒數）欄位。",
+                "Check that the original FIT/CSV/GPX/TCX contains a valid elapsedSec field."
+              )}
             </p>
           </div>
+        ) : (
+          <>
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div
+                role="group"
+                aria-label={text(
+                  "選擇要疊加的跑步指標",
+                  "Select overlaid running metrics"
+                )}
+                className="flex flex-wrap gap-2"
+              >
+                {METRIC_OPTIONS.map(option => {
+                  const selected = selectedMetrics.includes(option.key);
+                  const Icon = option.Icon;
+                  return (
+                    <Button
+                      key={option.key}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-pressed={selected}
+                      aria-label={`${text("疊加", "Overlay")} ${metricName(option)}`}
+                      title={
+                        !fullSummary[option.key].count
+                          ? text(
+                              "原始檔未有此指標讀數",
+                              "No readings for this metric in the source"
+                            )
+                          : undefined
+                      }
+                      className={cn(
+                        "h-10 rounded-full px-3 text-xs transition-colors active:scale-[0.97]",
+                        selected
+                          ? option.activeClassName
+                          : "border-border bg-card text-muted-foreground hover:bg-muted"
+                      )}
+                      onClick={() =>
+                        setSelectedMetrics(current =>
+                          current.includes(option.key)
+                            ? current.filter(metric => metric !== option.key)
+                            : [...current, option.key]
+                        )
+                      }
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      {metricName(option)}
+                      {!fullSummary[option.key].count && (
+                        <span aria-hidden="true">—</span>
+                      )}
+                    </Button>
+                  );
+                })}
+              </div>
+              <div
+                role="group"
+                aria-label={text(
+                  "選擇圖表橫軸",
+                  "Choose chart horizontal axis"
+                )}
+                className="flex w-fit shrink-0 rounded-full border border-border bg-muted/40 p-1"
+              >
+                {(["time", "distance"] as const).map(option => (
+                  <Button
+                    key={option}
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-pressed={axis === option}
+                    aria-label={
+                      option === "time"
+                        ? text("以時間作橫軸", "Use time axis")
+                        : text("以距離作橫軸", "Use distance axis")
+                    }
+                    disabled={option === "distance" && !distancePointCount}
+                    className={cn(
+                      "h-8 rounded-full px-3 text-xs",
+                      axis === option &&
+                        "bg-slate-900 text-white hover:bg-slate-800 hover:text-white"
+                    )}
+                    onClick={() => setRequestedAxis(option)}
+                  >
+                    {option === "time"
+                      ? text("時間", "Time")
+                      : text("距離", "Distance")}
+                  </Button>
+                ))}
+              </div>
+            </div>
 
-          {metricPointCount === 0 ? (
-            <div className="flex min-h-64 flex-col items-center justify-center px-5 py-10 text-center">
-              <SelectedMetricIcon
-                className="mb-3 h-8 w-8 text-muted-foreground/70"
-                aria-hidden="true"
-              />
-              <p className="text-sm font-semibold text-foreground">
-                這筆跑步沒有{selectedOption.label}資料
+            <div
+              id={`${id}-mode`}
+              className="mt-4 rounded-2xl border border-border bg-muted/25 px-3 py-3 text-xs leading-5"
+            >
+              <p className="font-semibold">
+                {normalizedMode
+                  ? text(
+                      "0–100 標準化疊圖 · 各指標獨立範圍",
+                      "0–100 normalized overlay · independent metric ranges"
+                    )
+                  : text(
+                      "原始單位疊圖 · 獨立標示 Y 軸",
+                      "Raw-unit overlay · independently labeled Y axes"
+                    )}
               </p>
-              <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
-                可切換至其他指標查看；若原始 FIT／CSV／GPX／TCX
-                沒有此欄位，匯入後便無法建立對應曲線。
+              <p className="mt-0.5 text-muted-foreground">
+                {normalizedMode
+                  ? text(
+                      "以全程各指標最小值＝0、最大值＝100（固定值＝50）；範圍縮放不是表現排名，配速亦不反轉。提示及統計保留原始單位。",
+                      "Each metric uses its full-run minimum = 0 and maximum = 100 (constant = 50). Range scaling is not a performance ranking; pace is not reversed. Tooltips and statistics retain raw units."
+                    )
+                  : text(
+                      "最多兩項指標使用各自原始刻度；只有原始配速軸反轉，越靠上代表秒／公里越少。",
+                      "Up to two metrics use separate raw scales. Only the raw pace axis is reversed: higher means fewer seconds per kilometre."
+                    )}
+              </p>
+              {normalizedMode && (
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                  {selectedOptions.map(option => (
+                    <span key={option.key}>
+                      <span
+                        className="font-semibold"
+                        style={{ color: option.color }}
+                      >
+                        {metricName(option)}
+                      </span>{" "}
+                      {fullSummary[option.key].count
+                        ? `${formatMetricValue(option.key, fullSummary[option.key].min)} → ${formatMetricValue(option.key, fullSummary[option.key].max)}`
+                        : "—"}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div
+              className="mt-4 rounded-2xl border border-border bg-card p-2 sm:p-3"
+              role="group"
+              aria-label={`${text("跑步指標圖表", "Running metrics chart")} · ${selectedOptions.map(metricName).join(", ")} · ${axisName}`}
+              aria-describedby={`${id}-mode ${id}-coverage`}
+            >
+              <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 px-1 text-[11px] text-muted-foreground">
+                <span>
+                  {text("橫軸", "X axis")}: {axisName}
+                </span>
+                {selectedOptions.map((option, index) => (
+                  <span key={option.key} style={{ color: option.color }}>
+                    {normalizedMode
+                      ? metricName(option)
+                      : `${index === 0 ? text("左軸", "Left axis") : text("右軸", "Right axis")}: ${metricName(option)} (${option.unit})`}
+                  </span>
+                ))}
+              </div>
+              {selectedMetrics.length &&
+              hasMetricData &&
+              measuredDisplayCount ? (
+                <ResponsiveContainer width="100%" height={300}>
+                  <ComposedChart
+                    data={chartData}
+                    accessibilityLayer
+                    margin={{ top: 18, right: 8, left: 8, bottom: 10 }}
+                  >
+                    <CartesianGrid
+                      stroke="var(--border)"
+                      strokeDasharray="3 5"
+                      vertical={false}
+                    />
+                    <XAxis
+                      dataKey="axisValue"
+                      type="number"
+                      domain={["dataMin", "dataMax"]}
+                      tickFormatter={axisTick}
+                      minTickGap={38}
+                      tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
+                      axisLine={false}
+                      tickLine={false}
+                      dy={5}
+                    />
+                    {normalizedMode ? (
+                      <YAxis
+                        yAxisId="normalized"
+                        type="number"
+                        domain={[0, 100]}
+                        ticks={[0, 25, 50, 75, 100]}
+                        width={44}
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
+                        label={{
+                          value: text("標準化 0–100", "Normalized 0–100"),
+                          angle: -90,
+                          position: "insideLeft",
+                          fontSize: 10,
+                          fill: "var(--muted-foreground)",
+                        }}
+                      />
+                    ) : (
+                      selectedOptions.map((option, index) => (
+                        <YAxis
+                          key={option.key}
+                          yAxisId={option.key}
+                          type="number"
+                          orientation={index === 0 ? "left" : "right"}
+                          domain={rawMetricDomain(
+                            option.key,
+                            fullSummary[option.key]
+                          )}
+                          reversed={option.key === "pace"}
+                          tickFormatter={(value: number) =>
+                            option.key === "pace"
+                              ? formatElapsed(value)
+                              : `${Math.round(value)}`
+                          }
+                          width={option.key === "pace" ? 65 : 58}
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: option.color, fontSize: 10 }}
+                          label={{
+                            value: `${metricName(option)} (${option.unit})`,
+                            angle: index === 0 ? -90 : 90,
+                            position:
+                              index === 0 ? "insideLeft" : "insideRight",
+                            fontSize: 10,
+                            fill: option.color,
+                          }}
+                        />
+                      ))
+                    )}
+                    <Tooltip<number, string>
+                      content={
+                        <GarminChartTooltip
+                          metrics={selectedOptions}
+                          isZh={isZh}
+                        />
+                      }
+                      filterNull={false}
+                      cursor={{
+                        stroke: "var(--muted-foreground)",
+                        strokeDasharray: "4 4",
+                      }}
+                      isAnimationActive={false}
+                    />
+                    {selectedOptions.map(option => (
+                      <Line
+                        key={option.key}
+                        type="linear"
+                        dataKey={`plot.${option.key}`}
+                        yAxisId={normalizedMode ? "normalized" : option.key}
+                        name={metricName(option)}
+                        stroke={option.color}
+                        strokeWidth={2.2}
+                        dot={(props: {
+                          cx?: number;
+                          cy?: number;
+                          index?: number;
+                          payload?: DisplayPoint;
+                        }) => renderMetricDot(props, option)}
+                        activeDot={{
+                          r: 4,
+                          fill: option.color,
+                          stroke: "var(--card)",
+                          strokeWidth: 2,
+                        }}
+                        connectNulls={false}
+                        isAnimationActive={false}
+                      />
+                    ))}
+                  </ComposedChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="flex min-h-60 items-center justify-center p-5 text-center text-sm text-muted-foreground">
+                  {!selectedMetrics.length
+                    ? text(
+                        "選擇一項或多項指標開始比較。",
+                        "Select one or more metrics to compare."
+                      )
+                    : text(
+                        "所選區間未有可繪製的指標讀數；可切換指標、時間軸或重設範圍。",
+                        "No plottable readings in this segment. Switch metrics, use time or reset the range."
+                      )}
+                </div>
+              )}
+
+              <div
+                className="mt-1 border-t border-border pt-3"
+                role="group"
+                aria-label={text(
+                  "在圖中拖動選取範圍",
+                  "Drag to select the chart range"
+                )}
+              >
+                <p className="px-1 text-[11px] font-semibold text-muted-foreground">
+                  {text(
+                    "拖動兩端或中間區塊以篩選 · 下方可輸入精確秒數",
+                    "Drag either end or the middle to filter · enter exact seconds below"
+                  )}
+                </p>
+                {overviewData.length > 1 && (
+                  <ResponsiveContainer width="100%" height={66}>
+                    {/* Separate navigator avoids Recharts slicing the already-filtered main data. */}
+                    <ComposedChart
+                      data={overviewData}
+                      margin={{ top: 7, right: 12, left: 12, bottom: 2 }}
+                    >
+                      <Brush
+                        dataKey="axisValue"
+                        height={34}
+                        travellerWidth={12}
+                        stroke="#0f766e"
+                        fill="var(--card)"
+                        startIndex={brushStartIndex}
+                        endIndex={brushEndIndex}
+                        gap={1}
+                        tickFormatter={axisTick}
+                        ariaLabel={text(
+                          "選取跑步區間；也可使用下方秒數輸入",
+                          "Select run segment; exact second inputs are also available below"
+                        )}
+                        onChange={updateBrush}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-3 rounded-2xl border border-teal-600/20 bg-teal-500/5 p-3 sm:p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <RangeNumberInput
+                  id={`${id}-start`}
+                  label={text("開始秒數（包含）", "Start seconds (inclusive)")}
+                  value={range[0]}
+                  min={fullRange[0]}
+                  max={range[1]}
+                  describedBy={`${id}-range-help`}
+                  onChange={value =>
+                    setSelection([
+                      Math.max(fullRange[0], Math.min(range[1], value)),
+                      range[1],
+                    ])
+                  }
+                />
+                <RangeNumberInput
+                  id={`${id}-end`}
+                  label={text("結束秒數（包含）", "End seconds (inclusive)")}
+                  value={range[1]}
+                  min={range[0]}
+                  max={fullRange[1]}
+                  describedBy={`${id}-range-help`}
+                  onChange={value =>
+                    setSelection([
+                      range[0],
+                      Math.min(fullRange[1], Math.max(range[0], value)),
+                    ])
+                  }
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-10 shrink-0 rounded-xl bg-card"
+                  disabled={rangeIsFull}
+                  onClick={() => setSelection(null)}
+                  aria-label={text(
+                    "重設至完整跑步範圍",
+                    "Reset to full run range"
+                  )}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  {text("重設範圍", "Reset range")}
+                </Button>
+              </div>
+              <p
+                id={`${id}-range-help`}
+                className="mt-2 text-[11px] leading-5 text-muted-foreground"
+              >
+                {text(
+                  "區間以經過秒數儲存，切換時間／距離軸不會改變；兩端樣本均包含。",
+                  "Selection is stored in elapsed seconds and survives axis changes; both endpoints are included."
+                )}
               </p>
             </div>
-          ) : (
-            <div
-              className="pt-4"
-              role="img"
-              aria-label={`${selectedOption.label}時間序列圖表，橫軸為${usesDistanceAxis ? "距離" : "經過時間"}`}
-            >
-              <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: selectedOption.color }}
-                    aria-hidden="true"
-                  />
-                  <p className="text-sm font-semibold text-foreground">
-                    {selectedOption.label}變化
-                  </p>
-                  <span className="text-xs text-muted-foreground">
-                    {selectedOption.axisLabel}
+
+            <div className="mt-4" aria-live="polite" aria-atomic="true">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                <h4 className="text-sm font-bold">
+                  {text("區間統計", "Segment statistics")}{" "}
+                  <span className="ml-1 text-xs font-medium tabular-nums text-muted-foreground">
+                    {formatElapsed(range[0])}–{formatElapsed(range[1])}
                   </span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  橫軸：{usesDistanceAxis ? "距離（km）" : "經過時間（mm:ss）"}
-                </p>
+                </h4>
+                <span className="text-xs text-muted-foreground">
+                  {segmentPoints.length.toLocaleString()}{" "}
+                  {text("筆完整原始樣本", "full-resolution raw samples")}
+                </span>
               </div>
+              <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {selectedOptions.map(option => {
+                  const summary = segmentSummary[option.key];
+                  return (
+                    <div
+                      key={option.key}
+                      data-metric-summary={option.key}
+                      className="rounded-2xl border border-border bg-muted/20 p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p
+                          className="text-xs font-bold"
+                          style={{ color: option.color }}
+                        >
+                          {metricName(option)}
+                        </p>
+                        <span className="text-[10px] text-muted-foreground">
+                          {summary.count.toLocaleString()}{" "}
+                          {text("筆有效讀數", "valid readings")}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-lg font-bold tabular-nums">
+                        {formatMetricValue(option.key, summary.mean)}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {text("算術樣本平均", "Arithmetic sample mean")}
+                      </p>
+                      <div className="mt-2 flex flex-wrap justify-between gap-2 border-t border-border pt-2 text-[11px] tabular-nums text-muted-foreground">
+                        <span>
+                          {text("最小", "Min")}{" "}
+                          {formatMetricValue(
+                            option.key,
+                            summary.count ? summary.min : null
+                          )}
+                        </span>
+                        <span>
+                          {text("最大", "Max")}{" "}
+                          {formatMetricValue(
+                            option.key,
+                            summary.count ? summary.max : null
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+                {text(
+                  "統計使用所選秒數內全部有效原始讀數，不使用顯示抽樣；平均為算術樣本平均，並非時間加權平均或活動整體配速。",
+                  "Statistics use every valid raw reading within the selected seconds, not sampled display points. Means are arithmetic sample means, not time-weighted means or overall activity pace."
+                )}
+              </p>
+            </div>
 
-              <ResponsiveContainer width="100%" height={300}>
-                <LineChart
-                  data={chartData}
-                  margin={{ top: 10, right: 12, left: 0, bottom: 4 }}
-                >
-                  <CartesianGrid
-                    stroke="var(--border)"
-                    strokeDasharray="3 3"
-                    vertical={false}
-                  />
-                  <XAxis
-                    dataKey="axisValue"
-                    type="number"
-                    domain={["dataMin", "dataMax"]}
-                    tickFormatter={(value: number) =>
-                      usesDistanceAxis
-                        ? formatDistance(value)
-                        : formatElapsed(value)
-                    }
-                    minTickGap={42}
-                    tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                    dy={7}
-                  />
-                  <YAxis
-                    dataKey="metricValue"
-                    type="number"
-                    reversed={selectedMetric === "pace"}
-                    tickFormatter={(value: number) =>
-                      formatMetricTick(selectedMetric, value)
-                    }
-                    tick={{ fill: "var(--muted-foreground)", fontSize: 11 }}
-                    axisLine={false}
-                    tickLine={false}
-                    width={selectedMetric === "pace" ? 48 : 42}
-                    dx={-4}
-                  />
-                  <Tooltip<number, string>
-                    content={
-                      <GarminChartTooltip selectedMetric={selectedMetric} />
-                    }
-                    cursor={{
-                      stroke: "var(--muted-foreground)",
-                      strokeDasharray: "4 4",
-                    }}
-                    isAnimationActive={false}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="metricValue"
-                    name={selectedOption.label}
-                    stroke={selectedOption.color}
-                    strokeWidth={2.5}
-                    dot={
-                      metricPointCount === 1
-                        ? { r: 4, fill: selectedOption.color, strokeWidth: 0 }
-                        : false
-                    }
-                    activeDot={{
-                      r: 4,
-                      fill: selectedOption.color,
-                      stroke: "var(--card)",
-                      strokeWidth: 2,
-                    }}
-                    connectNulls
-                    isAnimationActive={false}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-
-              {selectedMetric === "pace" && (
-                <p className="mt-2 text-[11px] leading-4 text-muted-foreground">
-                  配速軸已反轉：越靠上代表每公里秒數越低、速度越快。
+            <div
+              id={`${id}-coverage`}
+              className="mt-4 space-y-1 border-t border-border pt-3 text-[11px] leading-5 text-muted-foreground"
+            >
+              <p>
+                {text("繪圖", "Plot")}: {measuredDisplayCount.toLocaleString()}{" "}
+                / {segmentPoints.length.toLocaleString()}{" "}
+                {text("筆區間樣本", "segment samples")}
+                {gapMarkerCount
+                  ? ` · ${gapMarkerCount} ${text("個非量測斷點", "non-measurement gap markers")}`
+                  : ""}{" "}
+                ·{" "}
+                {text(
+                  "最多 720 個顯示點（包括斷點），保留可繪製指標的首尾讀數。",
+                  "At most 720 display points (including gaps); first and last plottable readings are retained."
+                )}
+              </p>
+              <p>
+                {text(
+                  "缺失讀數不設為零、不跨缺口連線；密集缺口採保守斷線，抽樣不更改原始資料。",
+                  "Missing readings are not zero or connected across gaps; dense gaps break lines conservatively. Sampling never changes raw data."
+                )}
+              </p>
+              {axis === "distance" && (
+                <p>
+                  {text(
+                    "距離軸只繪製有實測距離的樣本；此區間排除",
+                    "Distance plots only measured distances; excluded in this segment:"
+                  )}{" "}
+                  {excludedDistanceCount.toLocaleString()}{" "}
+                  {text(
+                    "筆未量測距離樣本（全程",
+                    "unmeasured-distance samples (full run:"
+                  )}{" "}
+                  {(
+                    normalizedPoints.length - distancePointCount
+                  ).toLocaleString()}
+                  {text(
+                    "筆）。這些樣本仍包含在區間統計。",
+                    "). These samples remain in segment statistics."
+                  )}
+                </p>
+              )}
+              {!distancePointCount && (
+                <p>
+                  {text(
+                    "原始資料未有實測距離，預設並保留時間軸。",
+                    "No measured distances in the source; time is the default and available axis."
+                  )}
+                </p>
+              )}
+              {normalizedPoints.length !== timeSeries.length && (
+                <p>
+                  {timeSeries.length - normalizedPoints.length}{" "}
+                  {text(
+                    "筆未有有效 elapsedSec，僅不納入圖表與區間統計；原始來源及路線資料保持完整。",
+                    "samples have no valid elapsedSec and are excluded only from chart statistics; original source and route data stay complete."
+                  )}
                 </p>
               )}
             </div>
-          )}
+          </>
+        )}
 
-          <GarminRouteAnalysis timeSeries={timeSeries} className="mt-5" />
-        </div>
-      )}
+        {/* Route analysis ALWAYS receives the original full props, never a selection. */}
+        <GarminRouteAnalysis timeSeries={timeSeries} className="mt-5" />
+      </div>
     </section>
   );
 }

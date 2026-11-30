@@ -3,14 +3,14 @@ import { useTranslation } from "react-i18next";
 import { trpc } from "@/lib/trpc";
 import { useIsOwner } from "@/contexts/OwnerContext";
 import { toast } from "sonner";
-import { todayHKString, formatHKDate, formatHKChartDate } from "@/lib/hkTime";
+import { todayHKString, formatHKDate, formatHKChartDate, toHKDateString } from "@/lib/hkTime";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Footprints, Plus, Trash2, Edit2, Loader2, Activity, Timer, Heart, Sparkles, Bot, Trophy, Star, MapPin, Calendar, Clock, Award, Flag, Zap, Package, Camera, ImageIcon, ArrowUpDown, ChevronLeft, ChevronRight, Thermometer, Wind, Droplets, Download, CloudSun } from "lucide-react";
+import { Footprints, Plus, Trash2, Edit2, Loader2, Activity, Timer, Heart, Sparkles, Bot, Trophy, Star, MapPin, Calendar, Clock, Award, Flag, Zap, Package, Camera, ImageIcon, ArrowUpDown, ChevronLeft, ChevronRight, Thermometer, Wind, Droplets, Download, CloudSun, Eye, List, LayoutGrid, SlidersHorizontal, ArrowUpRight, Upload, RotateCcw, ChevronDown } from "lucide-react";
 import LogPhotoUploader, { LogPhotoUploaderRef } from "@/components/LogPhotoUploader";
 import ScreenshotImporter from "@/components/ScreenshotImporter";
 import GarminRunImporter from "@/components/GarminRunImporter";
@@ -25,21 +25,13 @@ import {
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import RunningEnergyLab from "@/components/RunningEnergyLab";
 import RunningHistoricalBackfill from "@/components/RunningHistoricalBackfill";
+import RunningAnalyticsStudio from "@/components/RunningAnalyticsStudio";
+import { APP_VERSION } from "@/lib/appMeta";
+import { formatRunningPace, parseSavedRunningPace, runningShoeStatus, runningPBImprovement, filterRunningSelection } from "@/lib/runningStudio";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-const formatPace = (secPerKm: number | null | undefined): string => {
-  if (!secPerKm || secPerKm <= 0) return "—";
-  const m = Math.floor(secPerKm / 60);
-  const s = Math.round(secPerKm % 60);
-  return `${m}:${String(s).padStart(2, "0")}/km`;
-};
-
-const parsePaceField = (val: string | null | undefined): number => {
-  if (!val) return 0;
-  const f = parseFloat(val);
-  if (isNaN(f)) return 0;
-  return f * 60;
-};
+const formatPace = formatRunningPace;
+const parsePaceField = (value: unknown): number => parseSavedRunningPace(value) ?? 0;
 
 const formatDuration = (h: number, m: number, s: number): string => {
   const parts: string[] = [];
@@ -149,6 +141,12 @@ export default function Running() {
   const { t, i18n } = useTranslation();
   const isZh = i18n.language === 'zh';
   const isOwner = useIsOwner();
+  const [activeTab, setActiveTab] = useState("charts");
+  const [analysisSelection, setAnalysisSelection] = useState<Array<Record<string, unknown>> | null>(null);
+  const [detailId, setDetailId] = useState<number | null>(null);
+  const [logView, setLogView] = useState<"cards" | "table">("cards");
+  const [showDynamics, setShowDynamics] = useState(false);
+  const [entryMode, setEntryMode] = useState<"manual" | "import">("manual");
   const [showDialog, setShowDialog] = useState(false);
   const [editEntry, setEditEntry] = useState<any>(null);
   // Explicit history selection only; onSaved changes the manual edit id,
@@ -231,7 +229,22 @@ export default function Running() {
 
   const utils = trpc.useUtils();
   const [weatherLookupTarget, setWeatherLookupTarget] = useState<"log" | "race" | null>(null);
-  const { data: logs = [] } = trpc.running.getLogs.useQuery({ limit: 200 });
+  const analyticsQuery = trpc.running.getAnalyticsPage.useInfiniteQuery({ pageSize: 200 }, {
+    getNextPageParam: page => page.nextCursor,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const logs = useMemo(() => analyticsQuery.data?.pages.flatMap(page => page.rows) ?? [], [analyticsQuery.data]);
+  const analyticsTotal = analyticsQuery.data?.pages.at(-1)?.total;
+  const historyLoading = analyticsQuery.isLoading || !!analyticsQuery.hasNextPage || analyticsQuery.isFetchingNextPage;
+  useEffect(() => {
+    if (analyticsQuery.hasNextPage && !analyticsQuery.isFetching && !analyticsQuery.isError) void analyticsQuery.fetchNextPage();
+  }, [analyticsQuery.hasNextPage, analyticsQuery.isFetching, analyticsQuery.isError, analyticsQuery.data?.pages.length]);
+  const detailQuery = trpc.running.getGarminRunDetail.useQuery({ id: detailId ?? 1 }, { enabled: detailId !== null });
+  const detailSamples = useMemo(() => toGarminTimeSeries(detailQuery.data?.time_series), [detailQuery.data?.time_series]);
+  const showSelectedRecords = (rows: Array<Record<string, unknown>>) => {
+    setAnalysisSelection(rows); setLogFilterType("all"); setLogSearch(""); setLogPage(1); setActiveTab("log");
+  };
   const logPageInput = useMemo(() => ({
     page: logPage,
     pageSize: RUN_LOG_PAGE_SIZE,
@@ -239,13 +252,12 @@ export default function Running() {
     search: logSearch.trim(),
     sort: logSort,
   }), [logPage, logFilterType, logSearch, logSort]);
-  const { data: logPageData, isLoading: isLogPageLoading, isFetching: isLogPageFetching } = trpc.running.getLogsPage.useQuery(logPageInput);
+  const { data: logPageData, isLoading: isLogPageLoading, isFetching: isLogPageFetching } = trpc.running.getLogsPage.useQuery(logPageInput, { enabled: analysisSelection === null });
   const { data: filteredShoePerformance = [] } = trpc.running.getShoePerformance.useQuery({
     distanceBand: shoeDistanceBand,
     routeType: shoeRouteType,
   });
   const { data: stats } = trpc.running.getStats.useQuery();
-  const { data: activeShoes = [] } = trpc.running.getActiveShoes.useQuery();
   const { data: allShoes = [] } = trpc.running.getShoes.useQuery();
   const { data: races = [] } = trpc.running.getRaces.useQuery();
   const { data: racesEnriched = [] } = trpc.running.getRacesEnriched.useQuery();
@@ -277,7 +289,7 @@ export default function Running() {
   });
 
   // Shoe run history modal state
-  const [shoeHistoryModal, setShoeHistoryModal] = useState<{ shoe: any; runs: any[] } | null>(null);
+  const [shoeHistoryModal, setShoeHistoryModal] = useState<{ shoe: any; runs: any[]; complete?: boolean } | null>(null);
   const [loadingShoeHistory, setLoadingShoeHistory] = useState<{ id: number; name: string } | null>(null);
   const shoeHistoryQuery = trpc.running.getShoeRunHistory.useQuery(
     { shoeId: loadingShoeHistory?.id ?? undefined, shoeName: loadingShoeHistory?.name ?? undefined },
@@ -294,12 +306,18 @@ export default function Running() {
 
   // Open shoe history
   const openShoeHistory = (shoe: any) => {
+    if (!historyLoading && !analyticsQuery.isError && logs.length === analyticsTotal) {
+      const runs = logs.filter(run => Number(run.shoes_id) === Number(shoe.id)
+        || (run.shoes_id == null && run.running_shoes === shoe.shoes_name));
+      setShoeHistoryModal({ shoe, runs: filterRunningSelection(runs, "all", "", "date_desc"), complete: true });
+      return;
+    }
     setLoadingShoeHistory({ id: Number(shoe.id), name: shoe.shoes_name });
   };
   useEffect(() => {
     if (loadingShoeHistory !== null && !shoeHistoryQuery.isLoading && shoeHistoryQuery.data) {
       const shoe = (allShoes as any[]).find((s: any) => Number(s.id) === loadingShoeHistory.id);
-      setShoeHistoryModal({ shoe, runs: shoeHistoryQuery.data as any[] });
+      setShoeHistoryModal({ shoe, runs: shoeHistoryQuery.data as any[], complete: false });
       setLoadingShoeHistory(null);
     }
   }, [loadingShoeHistory, shoeHistoryQuery.isLoading, shoeHistoryQuery.data]);
@@ -327,8 +345,8 @@ export default function Running() {
       if (photoUploaderRef.current?.hasStagedFiles()) {
         await photoUploaderRef.current.uploadStagedFiles(newRecord.id);
       }
-      utils.running.getLogs.invalidate();
-      utils.running.getStats.invalidate();
+      void utils.running.invalidate();
+      setAnalysisSelection(null);
       toast.success(t("running.add_record"));
       setShowDialog(false);
       resetRunningDialog();
@@ -338,8 +356,8 @@ export default function Running() {
 
   const updateMutation = trpc.running.updateLog.useMutation({
     onSuccess: async () => {
-      utils.running.getLogs.invalidate();
-      utils.running.getStats.invalidate();
+      void utils.running.invalidate();
+      setAnalysisSelection(null);
       toast.success(t("common.success"));
       setShowDialog(false);
       resetRunningDialog();
@@ -349,8 +367,8 @@ export default function Running() {
 
   const deleteMutation = trpc.running.deleteLog.useMutation({
     onSuccess: () => {
-      utils.running.getLogs.invalidate();
-      utils.running.getStats.invalidate();
+      void utils.running.invalidate();
+      setAnalysisSelection(null);
       toast.success(t("common.success"));
       setDeleteConfirm(null);
     },
@@ -407,11 +425,13 @@ export default function Running() {
 
   // ─── Handlers ────────────────────────────────────────────────────────────────
   const openAdd = () => {
+    setEntryMode("manual");
     resetRunningDialog();
     setShowDialog(true);
   };
 
   const openEdit = (row: any) => {
+    setEntryMode("manual");
     setEditEntry(row);
     setGarminImportTargetId(Number(row.id));
     setGarminUnconfirmed(false);
@@ -512,27 +532,16 @@ export default function Running() {
     });
   };
 
+  const openSavedEdit = async (row: any) => {
+    if (row.time_series !== undefined) return openEdit(row);
+    try {
+      const full = await utils.running.getGarminRunDetail.fetch({ id: Number(row.id) });
+      if (!full) return toast.error(isZh ? "此紀錄已不存在" : "This record is no longer available");
+      openEdit(full);
+    } catch (error) { toast.error(isZh ? "未能讀取完整紀錄，沒有更改資料" : "Could not load the full record; no data changed"); }
+  };
+
   // ─── Chart data ──────────────────────────────────────────────────────────────
-  const monthlyData = useMemo(() => {
-    if (!stats?.monthly) return [];
-    return (stats.monthly as any[]).map((m: any) => ({
-      month: m.month,
-      距離: m.distance ? parseFloat(m.distance).toFixed(1) : 0,
-      次數: Number(m.runs),
-      平均配速秒: m.avg_pace ? parseFloat(m.avg_pace) * 60 : null,
-    }));
-  }, [stats]);
-
-  const recentData = useMemo(() => {
-    return (logs as any[]).slice(0, 20).reverse().map((r: any) => ({
-      date: formatHKChartDate(r.date),
-      距離: r.distance_km ? parseFloat(r.distance_km) : null,
-      配速秒: r.average_pace ? parsePaceField(r.average_pace) : null,
-      心率: r.average_heart_rate ?? null,
-      步頻: r.average_cadence ? parseFloat(r.average_cadence) : null,
-    }));
-  }, [logs]);
-
   const shoePerformanceData = useMemo(() => {
     return (filteredShoePerformance as any[]).map((row: any) => ({
       shoe: row.shoe,
@@ -601,10 +610,11 @@ export default function Running() {
     }
   }, [races, raceSort]);
 
-  const pagedLogs = (logPageData?.rows ?? []) as any[];
-  const totalLogRecords = logPageData?.total ?? 0;
-  const totalLogPages = logPageData?.totalPages ?? 0;
-  const currentLogPage = logPageData?.page ?? logPage;
+  const selectedLogRows = useMemo(() => analysisSelection === null ? null : filterRunningSelection(analysisSelection, logFilterType, logSearch, logSort), [analysisSelection, logFilterType, logSearch, logSort]);
+  const totalLogRecords = selectedLogRows?.length ?? logPageData?.total ?? 0;
+  const totalLogPages = selectedLogRows ? Math.max(1, Math.ceil(totalLogRecords / RUN_LOG_PAGE_SIZE)) : logPageData?.totalPages ?? 0;
+  const currentLogPage = selectedLogRows ? Math.min(logPage, totalLogPages || 1) : logPageData?.page ?? logPage;
+  const pagedLogs = selectedLogRows ? selectedLogRows.slice((currentLogPage - 1) * RUN_LOG_PAGE_SIZE, currentLogPage * RUN_LOG_PAGE_SIZE) : (logPageData?.rows ?? []) as any[];
 
   useEffect(() => {
     setLogPage(1);
@@ -614,8 +624,7 @@ export default function Running() {
   const summary = stats?.summary as any;
   const totalRuns = summary ? Number(summary.total_runs) : 0;
   const totalDist = summary ? parseFloat(summary.total_distance || 0).toFixed(1) : "0.0";
-  const avgPaceSec = summary ? parsePaceField(summary.avg_pace_sec ? String(summary.avg_pace_sec) : null) : 0;
-  const avgHr = summary ? Math.round(Number(summary.avg_hr || 0)) : 0;
+
 
   // ─── Derived data for header ─────────────────────────────────────────────────
   const latestHr = (hrLogs as any[]).length > 0 ? (hrLogs as any[])[0] : null;
@@ -643,99 +652,50 @@ export default function Running() {
 
   // ─── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Gradient hero banner */}
-      <div className="rounded-2xl p-5 text-white" style={{background: 'linear-gradient(135deg, oklch(0.62 0.20 45) 0%, oklch(0.68 0.19 25) 100%)'}}>
-        <div className="flex items-center justify-between flex-wrap gap-3">
-          <div>
-            <h1 className="text-xl font-extrabold text-white flex items-center gap-2">
-              <Footprints className="w-5 h-5" />
-              {t('running.title')}
-            </h1>
-            <p className="text-white/70 text-sm mt-0.5">{t('running.subtitle')}</p>
+    <div className="running-studio mx-auto max-w-7xl space-y-5 p-3 text-foreground sm:p-5 md:p-6">
+      <header className="running-studio-hero rounded-3xl border border-slate-200/80 bg-card p-4 text-card-foreground shadow-sm dark:border-slate-700/60 sm:p-6" data-running-studio="header">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="mb-2 flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.2em] text-teal-700 dark:text-teal-300"><span className="h-2 w-2 rounded-full bg-teal-500" />BODYFIT / RUNNING STUDIO <span className="rounded border border-teal-500/20 px-1.5 py-0.5 tracking-normal">v{APP_VERSION}</span></p>
+            <h1 className="text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">{isZh ? "每一步，都看得更清楚。" : "Every run. A clearer picture."}</h1>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-muted-foreground">{isZh ? "訓練、跑鞋與比賽集中管理。疊加指標、拖選範圍，從完整歷史找出自己的節奏。" : "Training, shoes and races in one place. Layer metrics and explore your complete running history."}</p>
           </div>
-          {isOwner && (
-            <Button onClick={openAdd} size="sm" className="bg-white text-orange-600 hover:bg-white/90 font-semibold">
-              <Plus className="w-4 h-4 mr-1" /> {t('running.add_record')}
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            {isOwner && <><Button variant="outline" className="h-10 rounded-xl bg-card" onClick={() => { openAdd(); setEntryMode("import"); }}><Upload className="h-4 w-4" />{isZh ? "匯入 Garmin" : "Import Garmin"}</Button><Button onClick={openAdd} className="h-10 rounded-xl bg-orange-600 font-semibold text-white hover:bg-orange-700"><Plus className="h-4 w-4" />{t('running.add_record')}</Button></>}
+          </div>
         </div>
-      </div>
+        <div className="mt-4 grid grid-cols-6 gap-2 border-t border-border/70 pt-3 sm:grid-cols-5 sm:gap-4">
+          {[
+            { label: t('running.total_distance'), value: totalDist, unit: 'km', Icon: MapPin, tab: 'charts' },
+            { label: t('running.total_activities'), value: totalRuns, unit: '', Icon: Activity, tab: 'log' },
+            { label: t('running.total_shoes'), value: totalShoesCount, unit: '', Icon: Footprints, tab: 'shoes' },
+            { label: t('running.finished_races'), value: finishedRacesCount, unit: '', Icon: Trophy, tab: 'races' },
+            { label: t('running.resting_hr'), value: restingHr, unit: 'bpm', Icon: Heart, tab: 'garmin-health' },
+          ].map((stat, index) => <button type="button" key={stat.tab} onClick={() => setActiveTab(stat.tab)} className={`${index < 2 ? "col-span-3" : "col-span-2"} rounded-2xl bg-muted/35 p-2.5 text-left transition-colors hover:bg-teal-500/10 focus-visible:outline-teal-500 sm:col-span-1 sm:p-3`}><span className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground"><span className="flex items-center gap-1.5"><stat.Icon className="h-3.5 w-3.5" />{stat.label}</span><ArrowUpRight className="h-3 w-3" /></span><span className="mt-1.5 block text-xl font-extrabold tabular-nums sm:text-2xl text-foreground">{stat.value ?? '—'}<span className="ml-1 text-xs font-normal text-muted-foreground">{stat.unit}</span></span></button>)}
+        </div>
+        {nextRace && <button type="button" onClick={() => setActiveTab("races")} className="mt-4 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2.5 text-left text-xs"><span className="flex items-center gap-2"><Flag className="h-4 w-4 text-amber-600" /><span className="font-semibold">{t('running.next_race')} · {nextRace.race_name}</span><span className="text-muted-foreground">{formatHKDate(nextRace.date)}</span></span><span className="font-bold text-amber-700 dark:text-amber-300">{Math.ceil((new Date(nextRace.date + 'T00:00:00+08:00').getTime() - now.getTime()) / 86400000)} {t('running.days')} →</span></button>}
+      </header>
 
-      {/* 5 Stat cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-        {[
-          { labelKey: 'running.total_distance', value: totalDist, unit: 'km', icon: MapPin, badgeClass: 'icon-badge-orange' },
-          { labelKey: 'running.total_shoes', value: totalShoesCount, unit: '', icon: Package, badgeClass: 'icon-badge-purple' },
-          { labelKey: 'running.finished_races', value: finishedRacesCount, unit: '', icon: Trophy, badgeClass: 'icon-badge-yellow' },
-          { labelKey: 'running.total_activities', value: totalRuns, unit: '', icon: Activity, badgeClass: 'icon-badge-green' },
-          { labelKey: 'running.resting_hr', value: restingHr, unit: 'bpm', icon: Heart, badgeClass: 'icon-badge-red' },
-        ].map((s) => (
-          <div key={s.labelKey} className="stat-card rounded-2xl p-4">
-            <div className={`icon-badge ${s.badgeClass} mb-2`}>
-              <s.icon className="w-4 h-4" />
-            </div>
-            <p className="text-xs text-muted-foreground font-semibold">{t(s.labelKey)}</p>
-            <p className="metric-value text-2xl text-foreground mt-0.5">
-              {s.value ?? '—'}{s.unit && s.value != null ? <span className="text-sm font-normal text-muted-foreground ml-1">{s.unit}</span> : null}
-            </p>
-          </div>
-        ))}
-      </div>
+      {/* Tabs */}
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <div className="running-nav mb-5 overflow-x-auto rounded-2xl border border-border bg-card p-1.5 shadow-sm">
+          <TabsList className="h-auto min-w-max justify-start gap-1 bg-transparent p-0">
+            {[
+              { value: "charts", label: isZh ? "互動分析" : "Analytics", Icon: SlidersHorizontal },
+              { value: "log", label: isZh ? "跑步紀錄" : "Run history", Icon: List },
+              { value: "shoes", label: isZh ? "跑鞋櫃" : "Shoe locker", Icon: Footprints },
+              { value: "races", label: isZh ? "比賽與 PB" : "Races & PB", Icon: Trophy },
+              { value: "garmin-health", label: isZh ? "Garmin 簡報" : "Garmin briefing", Icon: Heart },
+              { value: "ai", label: isZh ? "跑步 AI 分析" : "Running AI analysis", Icon: Bot },
+              { value: "lab", label: isZh ? "能量實驗室" : "Energy lab", Icon: Zap },
+            ].map(tab => <TabsTrigger key={tab.value} value={tab.value} className="h-10 gap-1.5 rounded-xl px-3 text-xs font-semibold data-[state=active]:bg-teal-600 data-[state=active]:text-white data-[state=active]:shadow-sm"><tab.Icon className="h-4 w-4" />{tab.label}</TabsTrigger>)}
+          </TabsList>
+        </div>
 
-      {/* Next Race countdown */}
-      {nextRace && (() => {
-        const raceDate = new Date(nextRace.date + 'T00:00:00+08:00');
-        const diffMs = raceDate.getTime() - now.getTime();
-        const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-        const diffHrs = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-        const diffMin = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-        const diffSec = Math.floor((diffMs % (1000 * 60)) / 1000);
-        return (
-          <div className="rounded-2xl border border-red-500/20 p-5 shadow-sm" style={{background: 'linear-gradient(135deg, oklch(0.97 0.02 25) 0%, oklch(0.98 0.01 45) 100%)'}}>
-            <div className="flex items-start justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-bold uppercase tracking-wider text-red-500 flex items-center gap-1 mb-1">
-                  <Zap className="w-3.5 h-3.5" /> {t('running.next_race')}
-                </p>
-                <p className="text-xl font-extrabold text-foreground">{nextRace.race_name}</p>
-                <div className="flex items-center gap-3 mt-1 flex-wrap text-xs text-muted-foreground">
-                  <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" />{nextRace.date}</span>
-                  {nextRace.distance_km && <span className="flex items-center gap-1"><Flag className="w-3.5 h-3.5" />{parseFloat(nextRace.distance_km).toFixed(1)} km</span>}
-                  {nextRace.location && <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{nextRace.location}</span>}
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {[{v: diffDays, l: t('running.days')}, {v: diffHrs, l: t('running.hrs')}, {v: diffMin, l: t('running.min_label')}, {v: diffSec, l: t('running.sec')}].map(({v, l}, i) => (
-                  <div key={i} className="flex flex-col items-center">
-                    <div className={`w-14 h-14 rounded-2xl flex items-center justify-center font-extrabold text-xl shadow-sm ${
-                      i === 3 ? 'bg-red-500/15 text-red-500 border border-red-500/20' : 'bg-white dark:bg-muted text-foreground border border-border'
-                    }`}>{String(v).padStart(2, '0')}</div>
-                    <p className="text-[9px] text-muted-foreground mt-1 font-semibold uppercase">{l}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-            {otherUpcoming.length > 0 && (
-              <div className="mt-4 pt-3 border-t border-border/50">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">{t('running.also_coming_up')}</p>
-                <div className="flex gap-2 flex-wrap">
-                  {otherUpcoming.map((r: any) => {
-                    const d = Math.ceil((new Date(r.date + 'T00:00:00+08:00').getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-                    return (
-                      <div key={r.id} className="flex items-center gap-2 bg-white/60 dark:bg-muted/50 border border-border rounded-full px-3 py-1 text-xs">
-                        <span className="text-foreground font-medium truncate max-w-[120px]">{r.race_name}</span>
-                        <span className="text-red-500 font-bold shrink-0">{d}d</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        );
-      })()}
-
+        <TabsContent value="charts" className="space-y-5">
+          <RunningAnalyticsStudio logs={logs} isZh={isZh} isLoading={historyLoading} total={analyticsTotal} error={analyticsQuery.error?.message ?? (!historyLoading && analyticsTotal != null && logs.length !== analyticsTotal ? (isZh ? "歷史筆數在讀取期間變動，請重新載入。" : "History changed during loading. Please reload.") : undefined)} onOpenRun={setDetailId} onShowRecords={showSelectedRecords} restingHeartRate={restingHr ?? undefined} maximumHeartRate={maxHrForZones} />
+          {analyticsQuery.isError && <Button variant="outline" onClick={() => void analyticsQuery.refetch()}><RotateCcw className="h-4 w-4" />{isZh ? "重新讀取完整歷史" : "Reload full history"}</Button>}
+          <details className="rounded-2xl border border-border bg-card p-4"><summary className="cursor-pointer text-sm font-semibold">{isZh ? "心率訓練區間參考" : "Heart-rate training zone reference"}</summary><p className="mt-2 text-xs text-muted-foreground">{isZh ? "參考區間不是實測停留時間；最新靜息心率與全歷史最高心率只用於此參考。" : "Reference bands are not measured time-in-zone; they use the latest resting HR and all-time observed maximum."}{!maxHrData?.maxHr && !latestHr?.highHr && (isZh ? "目前最大心率使用原有預設202 bpm，非實測。" : "Maximum HR currently uses the existing default 202 bpm, not a measurement.")}</p>
       {/* HR Zones */}
       {hrZones.length > 0 && (
         <div className="bg-card border border-border rounded-2xl p-4 shadow-sm">
@@ -748,190 +708,14 @@ export default function Running() {
               <div key={z.label} className={`border rounded-xl p-2.5 text-center ${z.color}`}>
                 <p className="text-[10px] font-bold">{z.label}</p>
                 <p className="text-[9px] opacity-70">{z.pct}</p>
-                <p className="text-sm font-extrabold mt-1">{z.lo} – {z.hi}</p>
+                <p className="text-sm font-extrabold mt-1">{z.lo} – {hrZones[hrZones.indexOf(z) + 1] ? hrZones[hrZones.indexOf(z) + 1].lo - 1 : z.hi}</p>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* Tabs */}
-      <Tabs defaultValue="charts">
-        <TabsList className="mb-4 grid h-auto w-full grid-cols-2 gap-1 rounded-xl p-1.5 sm:flex sm:w-auto sm:flex-wrap">
-          <TabsTrigger value="charts" className="min-w-0 px-1.5 text-[11px] sm:px-3 sm:text-sm">趨勢</TabsTrigger>
-          <TabsTrigger value="garmin-health" className="min-w-0 gap-1 px-1.5 text-[11px] sm:px-3 sm:text-sm">
-            <Activity className="h-3.5 w-3.5" />
-            Garmin 簡報
-          </TabsTrigger>
-          <TabsTrigger value="log" className="min-w-0 px-1.5 text-[11px] sm:px-3 sm:text-sm">查看全部</TabsTrigger>
-          <TabsTrigger value="shoes" className="min-w-0 gap-1 px-1.5 text-[11px] sm:px-3 sm:text-sm">
-            <Footprints className="w-3.5 h-3.5" />
-            <span className="sm:hidden">鞋履</span><span className="hidden sm:inline">Shoe Locker</span>
-          </TabsTrigger>
-          <TabsTrigger value="races" className="min-w-0 gap-1 px-1.5 text-[11px] sm:px-3 sm:text-sm">
-            <Trophy className="w-3.5 h-3.5" />
-            賽事
-          </TabsTrigger>
-          <TabsTrigger value="ai" className="min-w-0 gap-1 px-1.5 text-[11px] sm:px-3 sm:text-sm">
-            <Bot className="w-3.5 h-3.5" />
-            <span className="sm:hidden">AI 分析</span><span className="hidden sm:inline">跑步 AI 分析</span>
-          </TabsTrigger>
-          <TabsTrigger value="lab" className="min-w-0 gap-1 px-1.5 text-[11px] sm:px-3 sm:text-sm">
-            <Zap className="w-3.5 h-3.5" />
-            能量實驗室
-          </TabsTrigger>
-        </TabsList>
-
-        {/* Charts tab */}
-        <TabsContent value="charts" className="space-y-6">
-          <ShoePerformanceTrendPanel
-            data={shoePerformanceData}
-            distanceBand={shoeDistanceBand}
-            routeType={shoeRouteType}
-            onDistanceBandChange={setShoeDistanceBand}
-            onRouteTypeChange={setShoeRouteType}
-          />
-          <div className="grid gap-5 xl:grid-cols-2">
-          <div className="xl:col-span-2 flex flex-wrap items-end justify-between gap-2 px-1"><div><p className="text-xs font-bold uppercase tracking-[0.14em] text-orange-600 dark:text-orange-400">RUNNING ANALYTICS</p><h3 className="mt-0.5 text-lg font-bold text-foreground">跑步數據趨勢</h3><p className="mt-1 text-xs text-muted-foreground">將訓練量、配速、心率、步頻與強度區間放在同一個對照視圖。</p></div><span className="rounded-full border border-border bg-card px-2.5 py-1 text-xs font-semibold text-muted-foreground">最近 {recentData.length} 次 · 全部 {totalRuns} 次</span></div>
-          {/* Monthly distance */}
-          <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-            <h3 className="font-semibold text-foreground mb-4">每月跑步距離 (km)</h3>
-            {monthlyData.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8 text-sm">暫無數據</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={monthlyData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
-                  <Tooltip content={<CustomTooltip />} />
-                  <Bar dataKey="距離" fill="#f97316" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-
-          {/* Recent runs pace + HR */}
-          <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-            <h3 className="font-semibold text-foreground mb-4">最近跑步 — 配速 & 心率</h3>
-            {recentData.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8 text-sm">暫無數據</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={220}>
-                <ComposedChart data={recentData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                  <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
-                  <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} />
-                  <Tooltip content={<CustomTooltip />} />
-                  <Legend />
-                  <Area yAxisId="left" type="monotone" dataKey="距離" fill="#fed7aa" stroke="#f97316" strokeWidth={2} />
-                  <Line yAxisId="right" type="monotone" dataKey="心率" stroke="#ef4444" strokeWidth={2} dot={false} />
-                </ComposedChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-
-          {/* Cadence chart */}
-          <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-            <h3 className="font-semibold text-foreground mb-4">最近跑步 — 步頻 (spm)</h3>
-            {recentData.length === 0 ? (
-              <p className="text-center text-muted-foreground py-8 text-sm">暫無數據</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={180}>
-                <LineChart data={recentData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                  <YAxis domain={[150, 210]} tick={{ fontSize: 11 }} />
-                  <Tooltip content={<CustomTooltip />} />
-                  <Line type="monotone" dataKey="步頻" stroke="#8b5cf6" strokeWidth={2} dot={false} />
-                </LineChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-
-          {/* Pace Zone Distribution */}
-          {(() => {
-            // Define 5 pace zones (min/km): Z1 easy >6:30, Z2 aerobic 5:45-6:30, Z3 tempo 5:00-5:45, Z4 threshold 4:20-5:00, Z5 speed <4:20
-            const paceZoneDefs = [
-              { label: 'Z1 輕鬆', color: '#60a5fa', min: 390, max: Infinity },  // >6:30
-              { label: 'Z2 有氧', color: '#34d399', min: 345, max: 390 },        // 5:45-6:30
-              { label: 'Z3 節奏', color: '#fbbf24', min: 300, max: 345 },        // 5:00-5:45
-              { label: 'Z4 閾值', color: '#f97316', min: 260, max: 300 },        // 4:20-5:00
-              { label: 'Z5 速度', color: '#ef4444', min: 0, max: 260 },          // <4:20
-            ];
-            const paceZoneCounts = paceZoneDefs.map(z => ({
-              zone: z.label,
-              次數: (logs as any[]).filter((r: any) => {
-                const sec = r.average_pace ? parsePaceField(r.average_pace) : null;
-                if (!sec) return false;
-                return sec >= z.min && sec < z.max;
-              }).length,
-              color: z.color,
-            })).filter(z => z.次數 > 0);
-            return (
-              <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-                <h3 className="font-semibold text-foreground mb-1">配速區間分佈</h3>
-                <p className="text-xs text-muted-foreground mb-4">Z1 &gt;6:30 · Z2 5:45–6:30 · Z3 5:00–5:45 · Z4 4:20–5:00 · Z5 &lt;4:20 /km</p>
-                {paceZoneCounts.length === 0 ? (
-                  <p className="text-center text-muted-foreground py-8 text-sm">暫無配速數據</p>
-                ) : (
-                  <ResponsiveContainer width="100%" height={200}>
-                    <BarChart data={paceZoneCounts} layout="vertical">
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
-                      <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
-                      <YAxis type="category" dataKey="zone" tick={{ fontSize: 11 }} width={72} />
-                      <Tooltip formatter={(v) => [`${v} 次`, '跑步次數']} />
-                      <Bar dataKey="次數" radius={[0, 4, 4, 0]}>
-                        {paceZoneCounts.map((entry, i) => (
-                          <rect key={i} fill={entry.color} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
-            );
-          })()}
-
-          {/* HR Zone Analysis */}
-          {hrZones.length > 0 && (() => {
-            const hrZoneColors = ['#60a5fa', '#34d399', '#fbbf24', '#f97316', '#ef4444'];
-            const hrZoneCounts = hrZones.map((z, i) => ({
-              zone: z.label,
-              次數: (logs as any[]).filter((r: any) => {
-                const hr = r.average_heart_rate;
-                if (!hr) return false;
-                return hr >= z.lo && hr <= z.hi;
-              }).length,
-              範圍: `${z.lo}–${z.hi}`,
-              color: hrZoneColors[i],
-            })).filter(z => z.次數 > 0);
-            return (
-              <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-                <h3 className="font-semibold text-foreground mb-1">心率區間分析 (Karvonen)</h3>
-                <p className="text-xs text-muted-foreground mb-4">基於靜息心率 {restingHr} bpm · 最大心率 {maxHrForZones} bpm</p>
-                {hrZoneCounts.length === 0 ? (
-                  <p className="text-center text-muted-foreground py-8 text-sm">暫無心率數據</p>
-                ) : (
-                  <ResponsiveContainer width="100%" height={200}>
-                    <BarChart data={hrZoneCounts} layout="vertical">
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
-                      <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
-                      <YAxis type="category" dataKey="zone" tick={{ fontSize: 11 }} width={60} />
-                      <Tooltip formatter={(v, _n, props) => [`${v} 次 (${props.payload?.範圍} bpm)`, '跑步次數']} />
-                      <Bar dataKey="次數" radius={[0, 4, 4, 0]}>
-                        {hrZoneCounts.map((entry, i) => (
-                          <rect key={i} fill={entry.color} />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
-            );
-          })()}
-          </div>
+          </details>
         </TabsContent>
 
         <TabsContent value="garmin-health" className="space-y-5">
@@ -940,14 +724,16 @@ export default function Running() {
 
         {/* Log tab */}
         <TabsContent value="log" className="space-y-3">
-          {isOwner && <RunningHistoricalBackfill />}
+          <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-border bg-card p-4"><div><p className="text-[11px] font-bold uppercase tracking-[0.16em] text-teal-700 dark:text-teal-300">RUN HISTORY</p><h2 className="mt-1 text-xl font-bold">{isZh ? "訓練日誌" : "Your training journal"}</h2><p className="mt-1 text-xs text-muted-foreground">{isZh ? "完整歷史紀錄，點選查看動態、天氣與原始 FIT。" : "Open a run for dynamics, weather and original FIT data."}</p></div><div className="flex gap-1 rounded-xl bg-muted p-1"><Button size="sm" variant={logView === "cards" ? "secondary" : "ghost"} onClick={() => setLogView("cards")} aria-label={isZh ? "卡片檢視" : "Card view"}><LayoutGrid className="h-4 w-4" /></Button><Button size="sm" variant={logView === "table" ? "secondary" : "ghost"} onClick={() => setLogView("table")} aria-label={isZh ? "表格檢視" : "Table view"}><List className="h-4 w-4" /></Button></div></div>
+          {analysisSelection !== null && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-500/25 bg-teal-500/5 p-3 text-xs"><span>{isZh ? "分析篩選結果" : "Analytics selection"} · {analysisSelection.length} {isZh ? "筆（按下查看時的範圍）" : "runs (selected view)"}</span><Button variant="ghost" size="sm" onClick={() => { setAnalysisSelection(null); setLogPage(1); }}>{isZh ? "返回全部紀錄" : "Return to all runs"}<RotateCcw className="h-3.5 w-3.5" /></Button></div>}
+          {isOwner && <details className="rounded-xl border border-border bg-card p-3"><summary className="cursor-pointer text-xs font-medium text-muted-foreground">{isZh ? "歷史資料工具：路線／天氣回填" : "History tools: route / weather backfill"}</summary><div className="mt-3"><RunningHistoricalBackfill /></div></details>}
           {/* Sort/Filter bar */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card p-3">
             <Input
-              placeholder={t('common.search') + '...'}
+              placeholder={isZh ? "搜尋跑鞋、路線或備註" : "Search shoes, routes or notes"}
               value={logSearch}
               onChange={(e) => { setLogSearch(e.target.value); setLogPage(1); }}
-              className="h-8 text-xs w-40"
+              className="h-9 w-full text-xs sm:w-52"
             />
             <Select value={logFilterType} onValueChange={(value) => { setLogFilterType(value); setLogPage(1); }}>
               <SelectTrigger className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
@@ -966,7 +752,7 @@ export default function Running() {
                 <SelectItem value="hr_asc">{t('running.sort_hr')}</SelectItem>
               </SelectContent>
             </Select>
-            <span className="text-xs text-muted-foreground">共 {totalLogRecords} 筆 · 第 {currentLogPage || 1}/{totalLogPages || 1} 頁</span>
+            <span className="text-xs text-muted-foreground">{totalLogRecords} {isZh ? "筆" : "runs"} · {currentLogPage || 1}/{totalLogPages || 1}</span><Button variant="ghost" size="sm" aria-pressed={showDynamics} onClick={() => setShowDynamics(value => !value)}><SlidersHorizontal className="h-3.5 w-3.5" />{isZh ? "動態欄位" : "Running dynamics"}</Button>
             <div className="ml-auto flex items-center gap-1">
               <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => window.open('/api/export/running/csv', '_blank')}>
                 <Download className="w-3 h-3" /> CSV
@@ -977,22 +763,32 @@ export default function Running() {
             </div>
           </div>
           <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
-            {isLogPageLoading ? (
+            {isLogPageLoading && analysisSelection === null ? (
               <div className="flex justify-center py-12">
                 <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
               </div>
             ) : pagedLogs.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
                 <Footprints className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                <p className="font-medium">尚未記錄跑步數據</p>
-                <p className="text-sm mt-1">點擊「記錄跑步」新增第一次跑步記錄</p>
+                <p className="font-medium">{isZh ? "沒有符合條件的跑步紀錄" : "No runs match this view"}</p>
+                <p className="text-sm mt-1">{isZh ? "調整搜尋／篩選，或新增跑步紀錄。" : "Adjust your search or filters, or add a run."}</p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              <div className={logView === "cards" ? "grid gap-3 p-3 md:grid-cols-2 xl:grid-cols-3" : "grid gap-3 p-3 md:hidden"} data-running-log-view="cards">
+                {pagedLogs.map((row: any) => <article key={row.id} className="rounded-2xl border border-border bg-card p-4 transition-colors hover:border-teal-500/40" data-running-record={row.id}>
+                  <div className="flex items-start justify-between gap-2"><button type="button" onClick={() => setDetailId(Number(row.id))} className="min-w-0 text-left"><p className="text-xs font-medium text-muted-foreground">{formatHKDate(row.date)} · {row.running_type || '—'}</p><p className="mt-2 text-2xl font-extrabold tabular-nums">{row.distance_km != null ? Number(row.distance_km).toFixed(2) : '—'} <span className="text-sm font-medium text-muted-foreground">km</span></p></button><Badge variant="outline" className="text-[10px]">{row.route_type || '—'}</Badge></div>
+                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-muted/40 p-2.5 text-xs"><div><p className="text-[10px] text-muted-foreground">{t('running.avg_pace')}</p><p className="mt-1 font-bold">{formatPace(parsePaceField(row.average_pace))}</p></div><div><p className="text-[10px] text-muted-foreground">{t('running.duration')}</p><p className="mt-1 font-bold">{formatDuration(Number(row.hour || 0), Number(row.minutes || 0), Number(row.second || 0))}</p></div><div><p className="text-[10px] text-muted-foreground">{t('running.avg_hr')}</p><p className="mt-1 font-bold">{row.average_heart_rate != null ? `${row.average_heart_rate} bpm` : '—'}</p></div></div>
+                  <p className="mt-3 truncate text-xs text-muted-foreground"><Footprints className="mr-1 inline h-3.5 w-3.5" />{row.running_shoes || (isZh ? '未記錄跑鞋' : 'No shoe recorded')}</p>
+                  {showDynamics && <p className="mt-2 text-[11px] leading-5 text-muted-foreground">{isZh ? '步頻／最高' : 'Cadence / max'}: {row.average_cadence ?? '—'} / {row.max_cadence ?? '—'} spm · {isZh ? '步幅' : 'Stride'}: {row.avg_stride_length_m ?? '—'} m · {isZh ? '垂直比率' : 'Vertical ratio'}: {row.avg_vertical_ratio ?? '—'}% · {isZh ? '振幅' : 'Oscillation'}: {row.vertical_oscillation_cm ?? '—'} cm</p>}
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2"><Button variant="ghost" size="sm" className="h-9 px-2 text-xs text-teal-700 dark:text-teal-300" aria-label={`${isZh ? '查看跑步' : 'View run'} #${row.id}`} onClick={() => setDetailId(Number(row.id))}><Eye className="h-3.5 w-3.5" />{isZh ? '查看詳情' : 'View details'}{(Number(row.time_series_sample_count) > 0 || toGarminTimeSeries(row.time_series).length > 0) && <Badge variant="outline" className="text-[9px]">FIT</Badge>}</Button><div className="flex items-center gap-1"><LogPhotoUploader logId={Number(row.id)} type="running" compact />{isOwner && <><Button size="icon" variant="ghost" className="h-9 w-9" aria-label={`${isZh ? '編輯跑步' : 'Edit run'} #${row.id}`} onClick={() => void openSavedEdit(row)}><Edit2 className="h-3.5 w-3.5" /></Button><Button size="icon" variant="ghost" className="h-9 w-9 text-destructive" aria-label={`${isZh ? '刪除跑步' : 'Delete run'} #${row.id}`} onClick={() => setDeleteConfirm(Number(row.id))}><Trash2 className="h-3.5 w-3.5" /></Button></>}</div></div>
+                </article>)}
+              </div>
+              <div className={logView === "table" ? "hidden overflow-x-auto md:block" : "hidden"}>
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-border bg-muted/40">
-                      {["日期", "類型", "路線", "跑鞋", "距離", "時間", "配速", "心率", "步頻", "接觸", "卡路里", "備注", ""].map((h) => (
+                      {(isZh ? ["日期", "類型", "路線", "跑鞋", "距離", "時間", "配速", "心率", "步頻", "接觸", ...(showDynamics ? ["最高步頻", "步幅(m)", "垂直比率(%)", "振幅(cm)"] : []), "卡路里", "備註", ""] : ["Date", "Type", "Route", "Shoes", "Distance", "Duration", "Pace", "HR", "Cadence", "Contact", ...(showDynamics ? ["Max cadence", "Stride(m)", "Vertical(%)", "Oscillation(cm)"] : []), "Calories", "Notes", ""]).map((h) => (
                         <th key={h} className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground whitespace-nowrap">{h}</th>
                       ))}
                     </tr>
@@ -1032,6 +828,7 @@ export default function Running() {
                         <td className="px-4 py-3 whitespace-nowrap">
                           {row.avg_ground_contact_time_ms ? `${Math.round(Number(row.avg_ground_contact_time_ms))} ms` : "—"}
                         </td>
+                        {showDynamics && [row.max_cadence, row.avg_stride_length_m, row.avg_vertical_ratio, row.vertical_oscillation_cm].map((value, index) => <td key={index} className="whitespace-nowrap px-4 py-3">{value ?? '—'}</td>)}
                         <td className="px-4 py-3 whitespace-nowrap">
                           {row.calories ? `${row.calories} kcal` : "—"}
                         </td>
@@ -1040,7 +837,7 @@ export default function Running() {
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1">
-                            <LogPhotoUploader logId={Number(row.id)} type="running" compact />
+                            <Button size="icon" variant="ghost" aria-label={`${isZh ? "查看跑步" : "View run"} #${row.id}`} onClick={() => setDetailId(Number(row.id))}><Eye className="h-3.5 w-3.5" /></Button><LogPhotoUploader logId={Number(row.id)} type="running" compact />
                             {toGarminTimeSeries(row.time_series).length > 0 && (
                               <Button
                                 type="button"
@@ -1063,7 +860,7 @@ export default function Running() {
                         {isOwner && (
                         <td className="px-4 py-3">
                           <div className="flex gap-1">
-                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => openEdit(row)}>
+                            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => void openSavedEdit(row)}>
                               <Edit2 className="w-3.5 h-3.5" />
                             </Button>
                             <Button size="icon" variant="ghost" className="h-7 w-7 text-destructive hover:text-destructive"
@@ -1078,13 +875,14 @@ export default function Running() {
                   </tbody>
                 </table>
               </div>
+              </>
             )}
             {totalLogRecords > 0 && <div className="flex flex-col gap-2 border-t border-border bg-muted/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs text-muted-foreground">顯示第 {(currentLogPage - 1) * RUN_LOG_PAGE_SIZE + 1}–{Math.min(currentLogPage * RUN_LOG_PAGE_SIZE, totalLogRecords)} 筆，共 {totalLogRecords} 筆完整歷史紀錄</p>
+              <p className="text-xs text-muted-foreground">{isZh ? "顯示" : "Showing"} {(currentLogPage - 1) * RUN_LOG_PAGE_SIZE + 1}–{Math.min(currentLogPage * RUN_LOG_PAGE_SIZE, totalLogRecords)} / {totalLogRecords} {isZh ? "筆" : "runs"}</p>
               <div className="flex items-center gap-2 self-end sm:self-auto">
-                <Button type="button" size="sm" variant="outline" className="h-8 gap-1 text-xs" disabled={currentLogPage <= 1 || isLogPageFetching} onClick={() => setLogPage(page => Math.max(1, page - 1))}><ChevronLeft className="h-3.5 w-3.5" />上一頁</Button>
+                <Button type="button" size="sm" variant="outline" className="h-8 gap-1 text-xs" disabled={currentLogPage <= 1 || (isLogPageFetching && analysisSelection === null)} onClick={() => setLogPage(page => Math.max(1, page - 1))}><ChevronLeft className="h-3.5 w-3.5" />{isZh ? "上一頁" : "Previous"}</Button>
                 <span className="min-w-16 text-center text-xs font-semibold text-foreground">{currentLogPage} / {totalLogPages || 1}</span>
-                <Button type="button" size="sm" variant="outline" className="h-8 gap-1 text-xs" disabled={currentLogPage >= totalLogPages || isLogPageFetching} onClick={() => setLogPage(page => page + 1)}>下一頁<ChevronRight className="h-3.5 w-3.5" /></Button>
+                <Button type="button" size="sm" variant="outline" className="h-8 gap-1 text-xs" disabled={currentLogPage >= totalLogPages || (isLogPageFetching && analysisSelection === null)} onClick={() => setLogPage(page => page + 1)}>{isZh ? "下一頁" : "Next"}<ChevronRight className="h-3.5 w-3.5" /></Button>
               </div>
             </div>}
           </div>
@@ -1146,7 +944,7 @@ export default function Running() {
                 // Status logic: retirement_date → retired, first_use_date → active, else not opened
                 const hasRetirement = !!shoe.retirement_date;
                 const hasFirstUse = !!shoe.firstusedate;
-                const shoeStatus = hasRetirement ? 'Retired' : hasFirstUse ? 'Active' : 'Not Yet Opened';
+                const shoeStatus = runningShoeStatus(shoe);
                 const statusLabel = shoeStatus === 'Retired' ? t('running.status_retired') : shoeStatus === 'Active' ? t('running.status_active') : t('running.status_not_opened');
                 const statusClass = shoeStatus === 'Active' ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
                   : shoeStatus === 'Retired' ? 'bg-red-500/15 text-red-700 dark:text-red-400 border-red-500/30'
@@ -1155,13 +953,13 @@ export default function Running() {
                 const kmColor = pct > 87.5 ? 'text-red-500' : pct > 62.5 ? 'text-yellow-500' : 'text-emerald-500';
 
                 return (
-                  <div key={shoe.id} className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden hover:shadow-md transition-shadow">
+                  <div key={shoe.id} className="rounded-3xl border border-border bg-card shadow-sm overflow-hidden hover:border-teal-500/40 transition-colors">
                     {/* Photo area */}
-                    <div className="relative bg-muted/40 flex items-center justify-center" style={{ minHeight: 180 }}>
+                    <div className="relative bg-muted/40 flex items-center justify-center" style={{ minHeight: 150 }}>
                       {shoe.photo_url ? (
-                        <img src={shoe.photo_url} alt={shoe.shoes_name} className="w-full h-44 object-contain p-2" />
+                        <img src={shoe.photo_url} alt={shoe.shoes_name} className="w-full h-36 object-contain p-3" />
                       ) : (
-                        <div className="flex flex-col items-center justify-center h-44 text-muted-foreground/30">
+                        <div className="flex flex-col items-center justify-center h-36 text-muted-foreground/30">
                           <Footprints className="w-16 h-16" />
                         </div>
                       )}
@@ -1275,6 +1073,60 @@ export default function Running() {
 
         {/* Race Events tab */}
         <TabsContent value="races" className="space-y-5">
+      {/* Next Race countdown */}
+      {nextRace && (() => {
+        const raceDate = new Date(nextRace.date + 'T00:00:00+08:00');
+        const diffMs = raceDate.getTime() - now.getTime();
+        const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+        const diffHrs = Math.floor((diffMs % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+        const diffMin = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+        const diffSec = Math.floor((diffMs % (1000 * 60)) / 1000);
+        return (
+          <div className="rounded-2xl border border-amber-500/20 bg-card p-5 text-card-foreground shadow-sm">
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-red-500 flex items-center gap-1 mb-1">
+                  <Zap className="w-3.5 h-3.5" /> {t('running.next_race')}
+                </p>
+                <p className="text-xl font-extrabold text-foreground">{nextRace.race_name}</p>
+                <div className="flex items-center gap-3 mt-1 flex-wrap text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" />{nextRace.date}</span>
+                  {nextRace.distance_km && <span className="flex items-center gap-1"><Flag className="w-3.5 h-3.5" />{parseFloat(nextRace.distance_km).toFixed(1)} km</span>}
+                  {nextRace.location && <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{nextRace.location}</span>}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {[{v: diffDays, l: t('running.days')}, {v: diffHrs, l: t('running.hrs')}, {v: diffMin, l: t('running.min_label')}, {v: diffSec, l: t('running.sec')}].map(({v, l}, i) => (
+                  <div key={i} className="flex flex-col items-center">
+                    <div className={`w-14 h-14 rounded-2xl flex items-center justify-center font-extrabold text-xl shadow-sm ${
+                      i === 3 ? 'bg-red-500/15 text-red-500 border border-red-500/20' : 'bg-white dark:bg-muted text-foreground border border-border'
+                    }`}>{String(v).padStart(2, '0')}</div>
+                    <p className="text-[9px] text-muted-foreground mt-1 font-semibold uppercase">{l}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+            {otherUpcoming.length > 0 && (
+              <div className="mt-4 pt-3 border-t border-border/50">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">{t('running.also_coming_up')}</p>
+                <div className="flex gap-2 flex-wrap">
+                  {otherUpcoming.map((r: any) => {
+                    const d = Math.ceil((new Date(r.date + 'T00:00:00+08:00').getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+                    return (
+                      <div key={r.id} className="flex items-center gap-2 bg-white/60 dark:bg-muted/50 border border-border rounded-full px-3 py-1 text-xs">
+                        <span className="text-foreground font-medium truncate max-w-[120px]">{r.race_name}</span>
+                        <span className="text-red-500 font-bold shrink-0">{d}d</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+
           {/* Header row */}
           <div className="flex items-center justify-between flex-wrap gap-2">
             <h3 className="font-semibold text-foreground flex items-center gap-2">
@@ -1316,6 +1168,7 @@ export default function Running() {
                     : null;
                   // Find the matching race to allow quick edit
                   const matchRace = (races as any[]).find((r: any) => r.id === pb.id);
+                  const improvement = runningPBImprovement(pb, races as Array<Record<string, unknown>>);
                   return (
                     <div
                       key={i}
@@ -1334,6 +1187,7 @@ export default function Running() {
                         </div>
                       )}
                       <p className="text-[10px] text-muted-foreground truncate mt-0.5">{pb.race_name}</p>
+                      <p className="mt-1.5 text-[10px] font-semibold text-teal-700 dark:text-teal-300">{improvement != null ? (isZh ? `比先前最佳快 ${Math.round(improvement)} 秒` : `${Math.round(improvement)}s faster than prior best`) : (isZh ? '沒有可比較的先前最佳' : 'No comparable prior best')}</p>
                     </div>
                   );
                 })}
@@ -1810,14 +1664,43 @@ export default function Running() {
         </TabsContent>
       </Tabs>
 
+      <Dialog open={detailId !== null} onOpenChange={open => { if (!open) setDetailId(null); }}>
+        <DialogContent className="max-w-5xl max-h-[90dvh] overflow-y-auto rounded-3xl" data-running-detail="true">
+          <DialogHeader><DialogTitle>{isZh ? "跑步詳情" : "Run details"} {detailQuery.data ? `· ${formatHKDate(detailQuery.data.date as string)}` : `#${detailId ?? ''}`}</DialogTitle></DialogHeader>
+          {detailQuery.isLoading ? <div className="py-12 text-center"><Loader2 className="mx-auto h-6 w-6 animate-spin" /></div> : detailQuery.error ? <div role="alert" className="rounded-xl bg-destructive/10 p-4 text-sm">{detailQuery.error.message}<Button variant="outline" onClick={() => void detailQuery.refetch()}>{isZh ? '重試' : 'Retry'}</Button></div> : !detailQuery.data ? <p className="py-8 text-center text-sm text-muted-foreground">{isZh ? '此紀錄已不存在' : 'This run is no longer available'}</p> : (() => {
+            const row = detailQuery.data as any;
+            const samples = detailSamples;
+            return <div className="space-y-4"><div className="flex flex-wrap items-center justify-between gap-2"><div className="flex flex-wrap gap-2"><Badge variant="outline">{row.running_type || '—'}</Badge><Badge variant="outline">{row.route_type || '—'}</Badge><Badge variant="outline">{row.running_shoes || (isZh ? '未記錄跑鞋' : 'No shoe recorded')}</Badge></div>{isOwner && <Button variant="outline" size="sm" onClick={() => { setDetailId(null); openEdit(row); }}><Edit2 className="h-3.5 w-3.5" />{t('running.edit')}</Button>}</div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[
+                [t('running.distance'), row.distance_km != null ? `${Number(row.distance_km).toFixed(2)} km` : '—'],
+                [t('running.duration'), formatDuration(Number(row.hour || 0), Number(row.minutes || 0), Number(row.second || 0))],
+                [t('running.avg_pace'), formatPace(parsePaceField(row.average_pace))],
+                [t('running.avg_hr'), row.average_heart_rate != null ? `${row.average_heart_rate} bpm` : '—'],
+              ].map(([label, value]) => <div key={label} className="rounded-2xl bg-muted/40 p-3"><p className="text-[11px] text-muted-foreground">{label}</p><p className="mt-1 text-xl font-extrabold tabular-nums">{value}</p></div>)}</div>
+              <div className="grid grid-cols-2 gap-2 rounded-2xl border border-border p-3 text-xs sm:grid-cols-3">{[
+                [t('running.max_hr'), row.maximum_heart_rate, 'bpm'], [t('running.avg_cadence'), row.average_cadence, 'spm'], [t('running.max_cadence'), row.max_cadence, 'spm'],
+                [isZh ? '平均步幅' : 'Average stride', row.avg_stride_length_m, 'm'], [isZh ? '垂直比率' : 'Vertical ratio', row.avg_vertical_ratio, '%'], [isZh ? '垂直振幅' : 'Vertical oscillation', row.vertical_oscillation_cm, 'cm'],
+                [isZh ? '接觸地面時間' : 'Ground contact', row.avg_ground_contact_time_ms, 'ms'], [t('running.calories'), row.calories, 'kcal'], [isZh ? '氣溫' : 'Temperature', row.temperature, '°C'],
+              ].map(([label, value, unit]) => <div key={label} className="rounded-xl bg-muted/30 p-2.5"><p className="text-muted-foreground">{label}</p><p className="mt-1 font-semibold">{value != null ? `${value} ${unit}` : '—'}</p></div>)}</div>
+              {row.weather_source && <p className="text-[11px] text-muted-foreground">{isZh ? '天氣來源' : 'Weather source'}: {row.weather_source} · {row.weather_observed_at}</p>}
+              {row.notes && <p className="rounded-xl bg-muted/40 p-3 text-sm">{row.notes}</p>}
+              {samples.length > 0 ? <GarminTimeSeriesChart key={row.id} timeSeries={samples} runLabel={`${formatHKDate(row.date)} · ${row.running_type || ''}`} /> : <div className="rounded-2xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{isZh ? '這筆紀錄沒有原始 FIT 連續樣本；不會以估算曲線代替。可在編輯時匯入原始檔。' : 'No original FIT continuous samples are stored for this run. No estimated curve is substituted; import an original file when editing.'}</div>}
+              <RunningGpsWeatherPanel runningLogId={Number(row.id)} />
+            </div>;
+          })()}
+        </DialogContent>
+      </Dialog>
+
       {/* Add / Edit Dialog */}
       <Dialog open={showDialog} onOpenChange={(o) => { if (garminImportBusy) return; if (o) setShowDialog(true); else closeRunningDialog(); }}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogContent className="running-entry-dialog max-w-3xl max-h-[90dvh] overflow-y-auto rounded-3xl">
           <DialogHeader>
             <DialogTitle>{editEntry ? t("running.edit_record") : t("running.add_record")}</DialogTitle>
           </DialogHeader>
+          <div className="flex gap-2 rounded-xl bg-muted p-1" role="group" aria-label={isZh ? "輸入方式" : "Entry method"}><Button type="button" variant={entryMode === "manual" ? "secondary" : "ghost"} className="flex-1" onClick={() => setEntryMode("manual")}><Edit2 className="h-4 w-4" />{isZh ? "手動記錄" : "Manual entry"}</Button><Button type="button" variant={entryMode === "import" ? "secondary" : "ghost"} className="flex-1" onClick={() => setEntryMode("import")}><Upload className="h-4 w-4" />{isZh ? "Garmin／截圖匯入" : "Garmin / screenshot import"}</Button></div>
+          <p className="text-xs leading-5 text-muted-foreground">{entryMode === "import" ? (isZh ? "FIT、GPX、TCX 或 CSV 原始檔可直接保存到跑步紀錄；匯入後可在下面核對或補充資料。自動配對與指定紀錄分開處理。" : "FIT, GPX, TCX and CSV can save directly to a running record. Review the fields below after import; automatic matching remains separate from explicit attachment.") : (isZh ? "基本資料 → 跑步動態 → 跑鞋與天氣。現有數據不會因切換輸入方式而清除。" : "Basics → running dynamics → shoes and weather. Switching entry method does not clear your data.")}</p>
           <fieldset disabled={garminImportBusy} className="grid min-w-0 grid-cols-2 gap-3 py-2">
-            <div className="col-span-2">
+            <div className={entryMode === "import" ? "col-span-2 space-y-3" : "col-span-2 hidden"}>
               <ScreenshotImporter
                 dataType="running"
                 onExtracted={(fields) => setForm((p: any) => ({ ...p, ...fields }))}
@@ -1844,8 +1727,9 @@ export default function Running() {
                 }}
               />
             </div>
+            <div className="col-span-2 border-b border-border pb-2 pt-2 text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">01 · {isZh ? "基本訓練資料" : "Training basics"}</div>
             <div className="col-span-2">
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">{t("running.date")}</label>
+              <label className="text-xs font-medium text-muted-foreground mb-1 block">{t("running.date")} · UTC+8</label>
               <Input type="date" value={form.date} onChange={(e) => f("date", e.target.value)} />
             </div>
             <div>
@@ -1858,7 +1742,7 @@ export default function Running() {
               </Select>
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">路線類型</label>
+              <label className="text-xs font-medium text-muted-foreground mb-1 block">{isZh ? "路線類型" : "Route type"}</label>
               <Select value={form.routeType || "Road"} onValueChange={(v) => f("routeType", v)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -1890,6 +1774,7 @@ export default function Running() {
               <label className="text-xs font-medium text-muted-foreground mb-1 block">Best Pace</label>
               <Input type="text" placeholder="例: 05:48" value={form.bestPace} onChange={(e) => f("bestPace", e.target.value)} />
             </div>
+            <div className="col-span-2 border-b border-border pb-2 pt-3 text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">02 · {isZh ? "心率與跑步動態" : "Heart rate & running dynamics"}</div>
             <div>
               <label className="text-xs font-medium text-muted-foreground mb-1 block">{t("running.avg_hr")}</label>
               <Input type="number" placeholder="例: 145" value={form.averageHeartRate} onChange={(e) => f("averageHeartRate", e.target.value)} />
@@ -1907,29 +1792,30 @@ export default function Running() {
               <Input type="number" placeholder="例: 195" value={form.maxCadence} onChange={(e) => f("maxCadence", e.target.value)} />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">平均步幅 (m)</label>
+              <label className="text-xs font-medium text-muted-foreground mb-1 block">{isZh ? "平均步幅 (m)" : "Average stride length (m)"}</label>
               <Input type="number" step="0.01" placeholder="例: 1.15" value={form.avgStrideLengthM} onChange={(e) => f("avgStrideLengthM", e.target.value)} />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">垂直比率 (%)</label>
+              <label className="text-xs font-medium text-muted-foreground mb-1 block">{isZh ? "垂直比率 (%)" : "Vertical ratio (%)"}</label>
               <Input type="number" step="0.1" placeholder="例: 8.5" value={form.avgVerticalRatio} onChange={(e) => f("avgVerticalRatio", e.target.value)} />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">垂直振幅 (cm)</label>
+              <label className="text-xs font-medium text-muted-foreground mb-1 block">{isZh ? "垂直振幅 (cm)" : "Vertical oscillation (cm)"}</label>
               <Input type="number" step="0.1" placeholder="例: 9.2" value={form.verticalOscillationCm} onChange={(e) => f("verticalOscillationCm", e.target.value)} />
             </div>
             <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">接觸地面時間 (ms)</label>
+              <label className="text-xs font-medium text-muted-foreground mb-1 block">{isZh ? "接觸地面時間 (ms)" : "Ground contact time (ms)"}</label>
               <Input type="number" step="1" placeholder="例: 245" value={form.avgGroundContactTimeMs} onChange={(e) => f("avgGroundContactTimeMs", e.target.value)} />
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground mb-1 block">{t("running.calories")}</label>
               <Input type="number" placeholder="例: 450" value={form.calories} onChange={(e) => f("calories", e.target.value)} />
             </div>
+            <div className="col-span-2 border-b border-border pb-2 pt-3 text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300">03 · {isZh ? "跑鞋與天氣" : "Shoes & weather"}</div>
             {/* Shoe Locker selector */}
             <div className="col-span-2">
               <label className="text-xs font-medium text-muted-foreground mb-1 block">
-                跑鞋 <span className="text-[10px] text-muted-foreground/60">(來自 Shoe Locker，排除退役跑鞋)</span>
+                {isZh ? "跑鞋" : "Running shoes"} <span className="text-[10px] text-muted-foreground/60">{isZh ? "（來自跑鞋櫃，排除退役跑鞋）" : "(Shoe locker · retired shoes excluded)"}</span>
               </label>
               <Select
                 value={form.runningShoes || "__none__"}
@@ -1939,11 +1825,11 @@ export default function Running() {
                   <SelectValue placeholder={t('running.shoe_name') + '...'} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__none__">— 不選擇 —</SelectItem>
-                  {(activeShoes as any[]).map((shoe: any) => {
+                  <SelectItem value="__none__">{isZh ? "— 不選擇 —" : "— None —"}</SelectItem>
+                  {(allShoes as any[]).filter(shoe => runningShoeStatus(shoe) !== "Retired").map((shoe: any) => {
                     const sHasRetire = !!shoe.retirement_date;
                     const sHasFirst = !!shoe.firstusedate;
-                    const sStatus = sHasRetire ? 'Retired' : sHasFirst ? 'Active' : 'Not Yet Opened';
+                    const sStatus = runningShoeStatus(shoe);
                     return (
                       <SelectItem key={shoe.id} value={shoe.shoes_name}>
                         <span className="flex items-center gap-2">
@@ -1975,7 +1861,7 @@ export default function Running() {
               <LogPhotoUploader ref={photoUploaderRef} logId={editEntry ? Number(editEntry.id) : null} type="running" />
             </div>
           </fieldset>
-          <DialogFooter>
+          <DialogFooter className="sticky -bottom-6 border-t border-border bg-background py-3">
             <Button variant="outline" disabled={garminImportBusy} onClick={closeRunningDialog}>{garminDirectSaved ? "完成／關閉" : t("running.cancel")}</Button>
             <Button onClick={handleSave} disabled={garminImportBusy || garminUnconfirmed || addMutation.isPending || updateMutation.isPending} className="hero-gradient text-white">
               {(addMutation.isPending || updateMutation.isPending) ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : null}
@@ -2164,9 +2050,9 @@ export default function Running() {
               <Select value={raceForm.runningShoes || '__none__'} onValueChange={(v) => setRaceForm((p: any) => ({ ...p, runningShoes: v === '__none__' ? '' : v }))}>
                 <SelectTrigger><SelectValue placeholder="選擇跑鞋..." /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="__none__">— 不選擇 —</SelectItem>
-                  {(activeShoes as any[]).map((s: any) => (
-                    <SelectItem key={s.id} value={s.shoes_name}>{s.shoes_name}</SelectItem>
+                  <SelectItem value="__none__">{isZh ? "— 不選擇 —" : "— None —"}</SelectItem>
+                  {(allShoes as any[]).filter(shoe => runningShoeStatus(shoe) !== "Retired").map((s: any) => (
+                    <SelectItem key={s.id} value={s.shoes_name}>{s.shoes_name} · {runningShoeStatus(s) === "Active" ? t('running.status_active') : t('running.status_not_opened')}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -2273,6 +2159,7 @@ export default function Running() {
               {shoeHistoryModal?.shoe?.shoes_name} — {t('running.run_history')}
             </DialogTitle>
           </DialogHeader>
+          {shoeHistoryModal && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-teal-500/5 p-3 text-xs"><span>{shoeHistoryModal.runs.length} {isZh ? '筆' : 'runs'} · {shoeHistoryModal.complete ? (isZh ? '完整歷史' : 'Full history') : (isZh ? '暫時讀取最多200筆；完整分析仍在載入' : 'Up to 200 runs while full history is loading')}</span><Button variant="outline" size="sm" onClick={() => { showSelectedRecords(shoeHistoryModal.runs); setShoeHistoryModal(null); }}>{isZh ? '在日誌查看' : 'View in journal'}<ArrowUpRight className="h-3.5 w-3.5" /></Button></div>}
           {shoeHistoryModal?.runs.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
               <Activity className="w-10 h-10 mx-auto mb-3 opacity-20" />
@@ -2288,7 +2175,7 @@ export default function Running() {
                   <div key={run.id ?? i} className="bg-muted/40 rounded-xl p-3 flex flex-wrap gap-3 items-center justify-between">
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-sm text-foreground">{run.date}</span>
+                        <button type="button" className="font-semibold text-sm text-foreground hover:text-teal-600" onClick={() => { setShoeHistoryModal(null); setDetailId(Number(run.id)); }}>{formatHKDate(run.date)} <ArrowUpRight className="inline h-3 w-3" /></button>
                         {run.running_type && <Badge variant="secondary" className="text-[10px] px-1.5 py-0">{run.running_type}</Badge>}
                       </div>
                       {run.notes && <p className="text-xs text-muted-foreground mt-0.5 truncate">{run.notes}</p>}

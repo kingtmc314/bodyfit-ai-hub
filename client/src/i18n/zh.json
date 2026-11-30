@@ -502,6 +502,12 @@
     "training_plan_empty": "可選擇目標賽事、設定目標完賽時間、選擇計劃週數，然後點擊「生成計劃」",
     "no_runs_for_shoe": "此跑鞋尚無跑步記錄",
     "run_history": "跑步記錄",
+    "sort_date_desc": "日期（最新）",
+    "sort_date_asc": "日期（最舊）",
+    "sort_distance": "距離（最長）",
+    "sort_pace": "配速（最快）",
+    "sort_hr": "心率（最低）",
+    "confirm_delete_race_msg": "確定要刪除此賽事？此操作無法復原。",
     "close": "關閉"
   },
   "import": {
@@ -685,6 +691,7 @@
     "no_records": "沒有記錄",
     "items": "項目",
     "all_status": "所有狀態",
+    "all_types": "所有跑步類型",
     "all_categories": "所有分類",
     "optional_notes": "備注（可選）...",
     "fill_required": "請填寫必填欄位",

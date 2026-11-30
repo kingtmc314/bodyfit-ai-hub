@@ -1,3 +1,4 @@
+import { readRunningAnalyticsPage } from "./runningAnalyticsRepository";
 import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
@@ -2584,6 +2585,16 @@ Required JSON fields:
 
 // --- Running Router ---
 const runningRouter = router({
+  getAnalyticsPage: publicProcedure
+    .input(z.object({
+      pageSize: z.number().int().min(50).max(500).default(200),
+      cursor: z.object({ afterId: z.number().int().nonnegative(), maxId: z.number().int().nonnegative() }).nullish(),
+    }))
+    .query(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new Error("Running history is unavailable");
+      return readRunningAnalyticsPage(db, input);
+    }),
   getActiveShoes: publicProcedure
     .query(async () => {
       const db = await getDb();
@@ -2911,7 +2922,9 @@ const runningRouter = router({
         SELECT id, date, running_type, route_type, distance_km, hour, minutes, second,
                average_pace, best_pace, average_heart_rate, maximum_heart_rate,
                average_cadence, max_cadence, avg_stride_length_m, avg_vertical_ratio,
-               vertical_oscillation_cm, avg_ground_contact_time_ms, calories, garmin_details, laps, time_series
+               vertical_oscillation_cm, avg_ground_contact_time_ms, calories, garmin_details, laps, time_series,
+               running_shoes, shoes_id, temperature, humidity, wind_speed, apparent_temp, precipitation,
+               weather_code, weather_condition, weather_location, weather_observed_at, weather_source, notes
         FROM running_logs
         WHERE id = ${input.id}
         LIMIT 1

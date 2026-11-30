@@ -709,3 +709,14 @@
 - [x] Save checkpoint, immediately push BodyFit GitHub main, then verify Vercel/current version and real read-only production UI.
 - Prepublication 2026-11-28 07:28 HK:72 files/1252tests, TypeScript, web and Vercel builds, diff check passed. 18 exact families/11 pose phases and all-view/device camera bounds, neutral thumbnail/same-pose highlight roles, one shared thumbnail renderer/idle disposal, no second playback clock, context-loss SVG fallback and muscle close-up tested. All6Chromium/WebKit phone390/tablet820/desktop1440 realGET library3D/text-free/full3D/red-primary/back/scrub/closeup/play-pause plus one reduced-motion/WebGL-disabled fallback passed, zerohealthwrites/pageerrors. Original37-session raw response identical to before at07:28. No backend/schema/calorie/health edits. Original stylized procedural sculpture, not Gymwork original or medical scan; production release pending.
 - Final production verification 2026-11-28 07:32 HK:code4bb49c8a immediately pushed BodyFit GitHub main,Vercel success/visible3.20.0/Workout-BeIAw1qA.js/exerciseAnatomyScene-Dt_zX8P9.js verified. All6production Chromium/WebKit phone390/tablet820/desktop1440 actualGET neutraltext-free 3Dthumb/full3D/redlegend/frontback/scrub/1.6xcloseup/playpause plus reduced-motion WebGL-disabled SVG fallback passed, zerohealthwrites/pageerrors. Original37-session raw response byte-identical again at07:32; all records retained. Onlythisfinaltodo changed; no app/backend/schema/health/calorie edits. Finaldocumentation checkpoint must immediatelypush and reverify Vercel/currentassets.
+
+## v3.21.0 跑步 Studio 全頁及互動分析（2026-11-30 香港）
+- [x] 完整歷史輕量分頁及原始詳情按需讀取，不以最近200／表格30筆冒充全分析。
+- [x] 共享香港日期、類型、路線、跑鞋與數值篩選，多指標疊加及月份／跑鞋／分佈／圖內範圍互動。
+- [x] FIT 多指標、時間／距離切換與全樣本分段統計；保留原始路線、缺失資料及安全匯入。
+- [x] 整頁統一頁首／摘要／導航、紀錄卡／表格、詳情、鞋櫃、比賽／PB、AI／能量及輸入流程。
+- [x] 保留鞋日期狀態、退休排除、動態欄位及現有 Sheets 路徑；不改健康紀錄或預測模型。
+- [x] 可見版本與香港發布說明、focused/full tests、TypeScript、web/Vercel build 與 diff 檢查。
+- [x] 真實只讀 Chromium／WebKit 手機、平板、電腦，中英文及 dark/light 驗證，零健康寫入。
+- [ ] checkpoint 後立即 GitHub main 推送，Vercel 正式版本／assets／UI 與439筆跑步／37堂健身基線核對。
+- 發布前 2026-11-30 12:56 香港：76檔／1304 tests、TypeScript、web／Vercel build及diff檢查通過。8種實際GET Chromium／WebKit手機390、平板820、電腦1440及英文淺色減少動態情境通過：440完整歷史、3指標正規化、真實月份／跑鞋SVG點擊、條件交集、Brush拖選、FIT#903完整121樣本分段、範圍不被每秒倒數或距離軸切換重設、316筆所選紀錄卡／桌面表格、7分頁及匯入／手動分流；零健康寫入、page errors及整頁overflow。另4種真實tooltip篩選／重設後香港月份一致驗證通過，手機軸標籤及7個缺失中英翻譯已修正。原始439跑步及37堂健身逐列完全不變；使用者新增#904保留，總跑步440。Sheets既有保存路徑保留但QA沒有實際同步寫入；無schema／健康／預測模型改動。

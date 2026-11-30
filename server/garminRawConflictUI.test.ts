@@ -315,7 +315,9 @@ describe("Running Garmin/manual target integration contract", () => {
       expect(block).toContain("resetRunningDialog()");
     }
     expect(source).toContain("else closeRunningDialog()");
-    const footer = source.split("<DialogFooter>")[1].split("</DialogFooter>")[0];
+    const footer = [...source.matchAll(/<DialogFooter\b[^>]*>([\s\S]*?)<\/DialogFooter>/g)]
+      .map(match => match[1]).find(block => block.includes("onClick={closeRunningDialog}"));
+    expect(footer).toBeDefined();
     expect(footer).toContain("disabled={garminImportBusy} onClick={closeRunningDialog}");
     expect(footer).toContain("garminImportBusy || garminUnconfirmed || addMutation.isPending || updateMutation.isPending");
     expect(footer).toContain("請先處理原始檔匯入");

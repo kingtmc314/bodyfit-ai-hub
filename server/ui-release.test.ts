@@ -1,3 +1,4 @@
+import { normalizeTimeSeries as normalizeGarminSeries } from "../client/src/lib/garminChartAnalysis";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { APP_VERSION } from "../client/src/lib/appMeta";
@@ -6,7 +7,7 @@ import { formatHKLongDate, getHKHour } from "../client/src/lib/hkTime";
 describe("UI release metadata", () => {
   it("keeps the sidebar application version aligned with package metadata", () => {
     const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    expect(APP_VERSION).toBe("3.20.0");
+    expect(APP_VERSION).toBe("3.21.0");
     expect(packageJson.version).toBe(APP_VERSION);
   });
 });
@@ -160,7 +161,8 @@ describe("v3.14.2 complete running record workflow", () => {
 
   it("consolidates shoe analysis under trends, supports combined locker filters, and themes the lab", () => {
     expect(runningSource).toContain("ShoePerformanceTrendPanel");
-    expect(runningSource).toContain("跑步數據趨勢");
+    expect(runningSource).toContain("RunningAnalyticsStudio");
+    expect(runningSource).toContain("trpc.running.getAnalyticsPage.useInfiniteQuery");
     expect(runningSource).toContain("shoeStatusFilters");
     expect(runningSource).toContain("shoeBrandFilters");
     expect(stylesheetSource).toContain(".running-lab");
@@ -243,7 +245,7 @@ describe("v3.14.5 Garmin vision reliability and time-series review", () => {
     expect(chartSource).toContain("心率");
     expect(chartSource).toContain("海拔");
     expect(chartSource).toContain('timeZone: "Asia/Hong_Kong"');
-    expect(chartSource).toContain("reversed={selectedMetric === \"pace\"}");
+    expect(chartSource).toContain("reversed={option.key === \"pace\"}");
     expect(rawImporterSource).toContain("GarminTimeSeriesChart");
     expect(rawImporterSource).toContain("FIT／CSV／GPX／TCX");
     expect(rawParserSource).toContain("parseGarminGpx");
@@ -454,8 +456,11 @@ describe("v3.15.0 Garmin health data briefing", () => {
     expect(briefingSource).toContain("區間分鐘數");
     expect(chartSource).toContain('key: "cadence"');
     expect(chartSource).toContain('key: "power"');
-    expect(chartSource).toContain("cadence: toPositiveNumber");
-    expect(chartSource).toContain("power: toPositiveNumber");
+    const [sample, missing] = normalizeGarminSeries([{ elapsedSec: 0, cadence: 0, power: 0 }, { elapsedSec: 1 }]);
+    expect(sample.cadence).toBe(0);
+    expect(sample.power).toBe(0);
+    expect(missing.cadence).toBeNull();
+    expect(missing.power).toBeNull();
     expect(releaseNotesSource).toContain('version: "3.15.0"');
   });
 });
