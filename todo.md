@@ -718,5 +718,6 @@
 - [x] 保留鞋日期狀態、退休排除、動態欄位及現有 Sheets 路徑；不改健康紀錄或預測模型。
 - [x] 可見版本與香港發布說明、focused/full tests、TypeScript、web/Vercel build 與 diff 檢查。
 - [x] 真實只讀 Chromium／WebKit 手機、平板、電腦，中英文及 dark/light 驗證，零健康寫入。
-- [ ] checkpoint 後立即 GitHub main 推送，Vercel 正式版本／assets／UI 與439筆跑步／37堂健身基線核對。
+- [x] checkpoint 後立即 GitHub main 推送，Vercel 正式版本／assets／UI 與439筆跑步／37堂健身基線核對。
 - 發布前 2026-11-30 12:56 香港：76檔／1304 tests、TypeScript、web／Vercel build及diff檢查通過。8種實際GET Chromium／WebKit手機390、平板820、電腦1440及英文淺色減少動態情境通過：440完整歷史、3指標正規化、真實月份／跑鞋SVG點擊、條件交集、Brush拖選、FIT#903完整121樣本分段、範圍不被每秒倒數或距離軸切換重設、316筆所選紀錄卡／桌面表格、7分頁及匯入／手動分流；零健康寫入、page errors及整頁overflow。另4種真實tooltip篩選／重設後香港月份一致驗證通過，手機軸標籤及7個缺失中英翻譯已修正。原始439跑步及37堂健身逐列完全不變；使用者新增#904保留，總跑步440。Sheets既有保存路徑保留但QA沒有實際同步寫入；無schema／健康／預測模型改動。
+- 正式發布 2026-11-30 13:07 香港：49e530b9保存後立即推送BodyFit GitHub main，Vercel success及可見3.21.0／Running-Cjx6sjBa.js／完整440筆lean history及原始FIT詳情核對通過。8種正式Chromium／WebKit手機／平板／電腦、中英dark／light及減少動態完整互動情境，另4種月份tooltip篩選／重設後日期一致情境全部通過；零健康寫入、pageerrors或整頁overflow。最終實際GET再次確認原439筆跑步及37堂健身逐列完全不變，新增#904保留、總跑步440。只更新此發布紀錄；最後documentation checkpoint仍須立即push並重驗Vercel assets/API。
