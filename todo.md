@@ -730,6 +730,7 @@
 - [x] 香港顯示時間及v3.21.1版本／發布說明；52項交叉驗算focused tests與TypeScript通過。
 - [x] 整合轉場focused tests、全部回歸、web／Vercel build及diff檢查。
 - [x] 真實只讀Chromium／WebKit手機／平板／電腦、動態偏好與圖表選區／完整度驗證。
-- [ ] 原440跑步／37健身保留比對、checkpoint後立即GitHub main推送與Vercel正式驗證。
+- [x] 原440跑步／37健身保留比對、checkpoint後立即GitHub main推送與Vercel正式驗證。
 - 診斷2026-11-30 17:00香港：正式100m／200m均0候選、800m8候選、5km33候選；全部健康資料仍已讀440跑步／437睡眠／443心率。新版本機距離0.1／0.2／0.8／3／5／10的coverage、readiness、metrics、prediction、group、features、rows及status與正式基線完全相同；僅新增只讀selection診斷。6km12候選。沒有改動配對、資格、數值門檻或預測模型。
 - 發布前2026-11-30 17:21香港：77檔／1326 tests、TypeScript、web／Vercel build及diff檢查全部通過。8種完整實際GET Chromium／WebKit手機390、平板820、電腦1440及英文淺色減少動態流程，加6種專屬原生轉場／完整度流程全部通過；七分頁210ms、圖表既有DOM保留、鍵盤方向鍵即時、live reduced-motion取消、rapid切換收斂、0候選解釋與5km33候選／睡眠0及HR差值2、技術詳情收合、模擬未變。FIT#904包含65個完整原始分段樣本，範圍跨倒數／疊加／距離軸保留。零健康寫入、pageerrors及overflow。17:08香港原440跑步及37堂健身原始回應逐byte完全相同。回歸測試已改用原生動畫及React完成狀態等待，不假設繁忙WebKit同步提交；沒有因此更改app模型、資料或算法。立即checkpoint／push與正式驗證待完成。
+- 正式發布2026-11-30 17:30香港：22283913保存後立即推送BodyFit GitHub main，Vercel success／可見v3.21.1／Running-DoGr7D_g.js及440完整lean history、原始FIT詳情通過。8種正式完整互動加6種原生轉場／完整度Chromium-WebKit手機／平板／電腦情境全部通過：鍵盤即時、live減少動態取消、rapid切換、既有圖表DOM、0候選原因、5km33候選、睡眠0/10與心率差值2/10、技術詳情收合、獨立100m模擬不變及香港時間；零健康寫入、pageerrors及overflow。最終原440筆跑步及37堂健身逐列完全不變，原始回應亦逐byte相同；距離0.1／0.2／0.8／3／5／10原模型projection全不變。77檔／1326tests、TypeScript及兩種build已通過。此最後紀錄僅改todo，立即documentation checkpoint／push並核對Vercel最新assets/API。
