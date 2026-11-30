@@ -268,3 +268,54 @@ describe("running context readiness — full qualifying cohort, not global recor
     expect(JSON.stringify(d)).toBe(before);
   });
 });
+
+describe("read-only distance selection diagnostics", () => {
+  it("explains zero distance matches without counting global health totals as missing factors", () => {
+    const d = fixture();
+    const r = buildRunningContextReport(d, { targetDistanceKm: 0.1, temperatureC: 24 }, date(60), start(60));
+    expect(r.coverage.selectedRuns).toBe(0);
+    expect(r.readiness?.eligibleRows).toBe(0);
+    expect(r.prediction.correctionEnabled).toBe(false);
+    expect(r.selection).toEqual({ distanceRangeKm: [0.1 / 1.15, 0.1 * 1.15], selectedGroupHistoricalRows: 60,
+      outsideDistanceRows: 60, onOrAfterCutoffRows: 0, suggestedDistances: [{ distanceKm: 10, candidateRuns: 60, candidateDays: 60 }] });
+  });
+  it("excludes the current HK day and future days and previews the actual distance cohort", () => {
+    const d = fixture();
+    const r = report(d, 30);
+    expect(r.selection?.onOrAfterCutoffRows).toBe(30);
+    expect(r.selection?.suggestedDistances).toEqual([{ distanceKm: 10, candidateRuns: 30, candidateDays: 30 }]);
+    expect(r.coverage.selectedRuns).toBe(30);
+    expect(r.readiness?.eligibleDays).toBe(30);
+  });
+  it("deduplicates candidate IDs while distinct same-day runs do not add days", () => {
+    const d = fixture(9);
+    const runs = d.history.runs.flatMap(r => [r, { ...r, id: r.id + 1000 }]);
+    const doubled = rejoin({ ...d, history: { ...d.history, runs: [...runs, ...runs] } });
+    const r = report(doubled, 9);
+    expect(r.selection?.suggestedDistances).toEqual([{ distanceKm: 10, candidateRuns: 18, candidateDays: 9 }]);
+    // Existing strict duplicate-ID engine rejection is deliberately unchanged.
+    expect(r.readiness?.eligibleRows).toBe(0);
+    expect(r.prediction.correctionEnabled).toBe(false);
+  });
+  it("does not replace an explicitly missing group or widen the distance/model gates", () => {
+    const d = fixture();
+    const r = report(d, 60, "wake-date", "not-a-real-group");
+    expect(r.selectedGroup).toBeNull();
+    expect(r.selection?.suggestedDistances).toEqual([]);
+    expect(r.selection?.selectedGroupHistoricalRows).toBe(0);
+    expect(r.prediction.correctionEnabled).toBe(false);
+    expect(r.readiness?.thresholds.minimumFeatureStandardDeviation).toBe(policy.minimumFeatureStandardDeviation);
+    expectCoverage(d);
+  });
+  it("auto preview follows the old group ordering even when a competing group has future records", () => {
+    const d = fixture(12);
+    const runs = [...d.history.runs, ...Array.from({ length: 14 }, (_, i) => ({ ...runAt(i + 50), type: "tempo", id: 1000 + i }))];
+    const mixed = rejoin({ ...d, history: { ...d.history, runs } });
+    const r = buildRunningContextReport(mixed, { targetDistanceKm: 0.1 }, date(60), start(60));
+    const preview = r.selection?.suggestedDistances.find(c => c.distanceKm === 10);
+    const actual = buildRunningContextReport(mixed, { targetDistanceKm: 10 }, date(60), start(60));
+    expect(actual.selectedGroup?.runType).toBe("tempo");
+    expect(preview?.candidateRuns).toBe(actual.coverage.selectedRuns);
+    expect(preview?.candidateDays).toBe(actual.readiness?.eligibleDays);
+  });
+});

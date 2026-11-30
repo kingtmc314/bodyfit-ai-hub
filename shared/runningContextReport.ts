@@ -153,6 +153,14 @@ export type RunningContextReport = {
   };
   rows: ContextEvidenceRow[];
   limitations: string[];
+  /** Read-only candidate selection diagnostics, not qualified model observations. */
+  selection?: {
+    distanceRangeKm: [number, number];
+    selectedGroupHistoricalRows: number;
+    outsideDistanceRows: number;
+    onOrAfterCutoffRows: number;
+    suggestedDistances: Array<{ distanceKm: number; candidateRuns: number; candidateDays: number }>;
+  };
   /** Optional for backwards compatibility with previously saved reports. */
   readiness?: RunningContextReadiness;
 };

@@ -209,6 +209,32 @@ export function buildRunningContextReport(dataset: Dataset, input: RunningContex
   // An explicitly selected missing group is never silently replaced with another type.
   const selectedGroup = input.groupKey ? prepared.groups.find(g => g.key === input.groupKey) ?? null : defaultGroup;
   const selected = selectedGroup ? (prepared.byGroup.get(selectedGroup.key) ?? []).filter(e => near(e.input.distanceKm) && e.input.hkDate < asOfHK) : [];
+  const groupEntries = selectedGroup ? prepared.byGroup.get(selectedGroup.key) ?? [] : [];
+  const suggestedDistances = [3, 5, 6, 10].map(distanceKm => {
+    const candidates = (input.groupKey ? selectedGroup ? [selectedGroup] : [] : prepared.groups).map(group => {
+      const rows = Array.from(new Map((prepared.byGroup.get(group.key) ?? [])
+        .filter(e => e.input.hkDate < asOfHK && !e.input.hasMaterialPauses
+          && Math.max(e.input.distanceKm, distanceKm) / Math.min(e.input.distanceKm, distanceKm) <= 1.15)
+        .map(e => [e.input.id, e])).values());
+      return { distanceKm, candidateRuns: rows.length, candidateDays: new Set(rows.map(e => e.input.hkDate)).size };
+    });
+    // Mirror the existing auto-group rule, including its stable tie order. The
+    // suggestion is a read-only preview, not a new eligibility/selection rule.
+    const groupOrder = (input.groupKey ? selectedGroup ? [selectedGroup] : [] : [...prepared.groups].sort((a, b) => {
+      const count = (key: string) => (prepared.byGroup.get(key) ?? []).filter(e => Math.max(e.input.distanceKm, distanceKm) / Math.min(e.input.distanceKm, distanceKm) <= 1.15).length;
+      return count(b.key) - count(a.key);
+    }));
+    const candidateIndex = groupOrder.length ? (input.groupKey ? 0 : prepared.groups.findIndex(g => g.key === groupOrder[0].key)) : -1;
+    return candidates[candidateIndex]
+      ?? { distanceKm, candidateRuns: 0, candidateDays: 0 };
+  }).filter(candidate => candidate.candidateRuns > 0);
+  const selection: NonNullable<RunningContextReport["selection"]> = {
+    distanceRangeKm: [input.targetDistanceKm / 1.15, input.targetDistanceKm * 1.15],
+    selectedGroupHistoricalRows: groupEntries.length,
+    outsideDistanceRows: groupEntries.filter(e => !near(e.input.distanceKm)).length,
+    onOrAfterCutoffRows: groupEntries.filter(e => near(e.input.distanceKm) && e.input.hkDate >= asOfHK).length,
+    suggestedDistances,
+  };
   const current = matchRunningPreRunContext({ id: "current-query", HKdate: asOfHK, startTimestamp: currentTimestamp }, dataset.sleepRows, dataset.heartRows,
     { dateConvention: input.sleepDateConvention ?? "unknown", sleepDurationUnit: "hours", baselineWindowDays: 28 });
   const history: RunningContextHistory = { runs: prepared.entries.map(e => e.input), fullHistoryComplete: dataset.complete,
@@ -280,7 +306,7 @@ export function buildRunningContextReport(dataset: Dataset, input: RunningContex
       reason: prediction?.reason ? reasonZH[prediction.reason] ?? "目前情境未通過支援與留出驗證門檻" : !weatherTimingVerified ? "歷史天氣時刻未與跑步起點核對；只作參考，不啟用額外修正" : p !== undefined ? "僅限相同訓練組別的有界配速關聯；不自動套入完賽模擬" : "沒有足夠相近歷史可作數值預測",
       currentSleepHours: current.sleep?.confidence === "verified-pre-run" ? current.sleepHours : null,
       currentSleepDateHK: current.sleep?.date ?? null, currentRestingHRDeltaBpm: current.rhrDeltaBpm, currentRestingHRDateHK: current.restingHr?.date ?? null },
-    rows: rows.slice(0, 200), limitations,
+    rows: rows.slice(0, 200), limitations, selection,
     readiness: buildRunningContextReadiness({ full, commonHeldOut: intersection, current, asOfHK, historyComplete: dataset.complete,
       selectedGroup: selectedGroup !== null, sleepDateConvention: input.sleepDateConvention ?? "unknown", prediction,
       correctionEnabled: enabled, weatherTimingVerified, unknownRoute }) };

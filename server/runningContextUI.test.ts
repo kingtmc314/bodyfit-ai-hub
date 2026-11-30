@@ -345,7 +345,10 @@ describe("Running context read-only evidence frontend", () => {
       expect(host.textContent).toContain(label);
     expect(host.textContent).toContain("前一日期睡眠代理 8 次");
     expect(host.textContent).toContain("未必是醒來日期");
-    expect(host.textContent).toContain("2026-11-15 14:30:00");
+    const timestamp = host.querySelector("time[data-context-report-time]");
+    expect(timestamp?.getAttribute("data-original-value")).toBe("2026-11-15 14:30:00");
+    expect(timestamp?.getAttribute("datetime")).toBe("2026-11-15T14:30:00+08:00");
+    expect(timestamp?.textContent).toContain("14:30");
     state.data.historyComplete = false;
     await render();
     expect(host.textContent).toContain("歷史讀取未完整，不能視作全部歷史");
@@ -1286,5 +1289,70 @@ describe("server-projected context readiness DOM", () => {
       "載入失敗"
     );
     expect(state.refetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("distance diagnostics and concise readiness presentation", () => {
+  function selectionReport(distance = 0.1) {
+    const r = fixture();
+    r.targetDistanceKm = distance;
+    r.status = "insufficient-data";
+    r.prediction.correctionEnabled = false;
+    r.coverage.selectedRuns = 0;
+    r.readiness = { ...realLikeReadiness(), eligibleRows: 0, eligibleDays: 0, evidenceState: "no-eligible-runs" };
+    r.selection = { distanceRangeKm: [distance / 1.15, distance * 1.15], selectedGroupHistoricalRows: 128,
+      outsideDistanceRows: 128, onOrAfterCutoffRows: 0, suggestedDistances: [{ distanceKm: 5, candidateRuns: 33, candidateDays: 33 }] };
+    return r;
+  }
+  it("shows the empty selected-cohort reason, not misleading zero-of-ten factor cards", async () => {
+    state.data = selectionReport();
+    await render({ ...props, targetDistanceKm: 0.1 });
+    expect(host.querySelector('[data-testid="context-no-distance-matches"]')?.textContent).toContain("不是睡眠或心率紀錄消失");
+    expect(host.querySelector('[data-testid="context-readiness-empty"]')).not.toBeNull();
+    expect(readinessRegion()?.querySelectorAll('[role="progressbar"]').length).toBe(0);
+    expect(host.querySelector('[data-testid="context-factor-details-preRunSleepHours"]')).toBeNull();
+    expect(correction().disabled).toBe(true);
+    expect(host.querySelector('[data-testid="context-selection-diagnostics"]')?.textContent).toContain("全組 128 次歷史不等於本次候選數");
+  });
+  it("only changes validation distance on an explicit suggestion click; stale reports disappear", async () => {
+    state.data = selectionReport();
+    await render({ ...props, targetDistanceKm: 0.1 });
+    expect(state.query.mock.calls.at(-1)?.[0].targetDistanceKm).toBe(0.1);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="context-suggest-distance-5"]')?.click());
+    const input = state.query.mock.calls.at(-1)?.[0];
+    expect(input?.targetDistanceKm).toBe(5);
+    expect(input?.sleepDateConvention).toBe("unknown");
+    expect(host.querySelector('[data-testid="context-selection-diagnostics"]')).toBeNull();
+    expect(host.querySelector('[data-testid="context-readiness-empty"]')).toBeNull();
+    expect(host.textContent).toContain("不沿用舊估算");
+  });
+  it("suggestions preserve an explicitly selected group, never silently switch it for more data", async () => {
+    state.data = selectionReport();
+    await render({ ...props, targetDistanceKm: 0.1 });
+    await selectGroup(groups[0].key);
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="context-suggest-distance-5"]')?.click());
+    expect(state.query.mock.calls.at(-1)?.[0]).toMatchObject({ targetDistanceKm: 5, groupKey: groups[0].key, sleepDateConvention: "unknown" });
+  });
+  it("keeps server counts unchanged but hides technical SD and gates until requested", async () => {
+    const r = fixture(); r.readiness = realLikeReadiness(); state.data = r;
+    await render();
+    for (const id of ["context-readiness-details", "context-factor-details-preRunSleepHours", "context-factor-details-restingHrDeltaBpm", "context-coverage-details"]) {
+      const details = host.querySelector<HTMLDetailsElement>(`[data-testid="${id}"]`);
+      expect(details).not.toBeNull(); expect(details?.open).toBe(false);
+    }
+    expect(host.querySelector('[data-testid="context-readiness-next-step"]')?.textContent).toContain("先核對現有紀錄");
+    expect(readinessProgress("跑前睡眠有效觀測樣本").getAttribute("aria-valuenow")).toBe("0");
+    expect(readinessProgress("靜息心率差值有效觀測樣本").getAttribute("aria-valuenow")).toBe("2");
+    const details = host.querySelector<HTMLDetailsElement>('[data-testid="context-factor-details-preRunSleepHours"]')!;
+    await act(async () => { details.open = true; });
+    expect(details.textContent).toContain(String(r.readiness.thresholds.minimumFeatureStandardDeviation));
+  });
+  it("labels unknown route facts honestly and retains the underlying group key", async () => {
+    const r = fixture(); const g = { ...groups[0], key: "easy|unknown|unknown|summary", runType: "easy", routeType: "unknown / unknown", paceBasis: "summary" as const };
+    r.groups = [g]; r.selectedGroup = g; state.data = r; await render();
+    const option = host.querySelectorAll("option")[1];
+    expect(option.value).toBe(g.key);
+    expect(option.textContent).toContain("路面未標記 ／ 坡度未核對");
+    expect(option.textContent).not.toContain("公路");
   });
 });

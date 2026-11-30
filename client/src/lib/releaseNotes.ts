@@ -36,6 +36,17 @@ export type FeatureHistory = {
  */
 export const RELEASE_NOTES: readonly ReleaseNote[] = [
   {
+    version: "3.21.1", status: "released",
+    title: "跑步轉場與清楚的驗算選區",
+    summary: "七個分頁及互動圖表加入輕巧轉場；完整度先區分距離候選與健康配對，避免零候選被誤讀成資料消失。",
+    changes: {
+      added: ["七個分頁、指標／圖表篩選及 FIT 圖表切換的輕巧轉場", "目前驗算距離範圍、排除原因及帶真實候選次數／香港日數的距離建議"],
+      removed: ["空選區仍顯示0/10及缺失0的誤導式因子進度卡"],
+      improved: ["鍵盤操作即時、減少動態偏好即時生效，快速切換可取消舊動畫", "路面／坡度未知改用清楚的未標記／未核對文字；配對與技術門檻預設收合", "完整度顯示實際缺額並解釋睡眠日期和較早靜息心率基準"],
+      revised: ["距離建議只在使用者點選時切換，保留明選組別及上方能量模擬", "保留 Supabase 全部紀錄、FIT 選區及原有配對／模型門檻；不強行啟用校正或宣稱提升準確率"],
+    },
+  },
+  {
     version: "3.21.0", status: "released",
     title: "跑步 Studio：全歷史互動分析與新版紀錄介面",
     summary: "重整整個跑步工作室，以完整歷史疊加指標、直接選取圖表範圍；紀錄卡、詳情、跑鞋、比賽及匯入流程更清晰。",
@@ -686,9 +697,10 @@ export const FEATURE_HISTORY: readonly FeatureHistory[] = [
     status: "released",
     summary:
       "依項目與相容歷史提供教學模擬；另以已保存天氣、跑前睡眠與靜止心率作實測訓練配速留出驗算，清楚區分未驗證模擬與資料限制。",
-    lastRevisedVersion: "3.18.1",
-    lastRevisedDateHK: "2026年11月15日（香港）",
+    lastRevisedVersion: "3.21.1",
+    lastRevisedDateHK: "2026年11月30日（香港）",
     history: [
+      { version: "3.21.1", dateHK: "2026年11月30日", description: "分開目前距離候選與有效健康配對；空選區不显示誤導進度，距離建議沿用使用者選組方式，技術門檻預設收合，原有模型不變。" },
       {
         version: "3.18.1", dateHK: "2026年11月15日",
         description: "新增所選組別合資格睡眠／心率與共同留出日完整度、數量下限及配對／基準條件；達門檻仍不保證啟用或改善準確率。",
@@ -731,9 +743,10 @@ export const FEATURE_HISTORY: readonly FeatureHistory[] = [
     status: "released",
     summary:
       "保存跑步、賽事、路線類型、GPS、坡度與時間序列，並可瀏覽完整歷史。",
-    lastRevisedVersion: "3.21.0",
+    lastRevisedVersion: "3.21.1",
     lastRevisedDateHK: "2026年11月30日（香港）",
     history: [
+      { version: "3.21.1", dateHK: "2026年11月30日", description: "七分頁及互動圖表新增可中斷輕巧轉場；鍵盤即時、減少動態即時取消，不重設圖表選區或重讀歷史。" },
       { version: "3.21.0", dateHK: "2026年11月30日", description: "全頁跑步Studio、完整歷史互動多指標、共享圖表篩選及紀錄詳情；保留全部原始紀錄及既有功能。" },
       {
         version: "3.14.2",
@@ -769,9 +782,10 @@ export const FEATURE_HISTORY: readonly FeatureHistory[] = [
     status: "released",
     summary:
       "從連續截圖或原始活動檔核對後匯入，保留可用的逐秒表現、GPS 與海拔資料。",
-    lastRevisedVersion: "3.21.0",
+    lastRevisedVersion: "3.21.1",
     lastRevisedDateHK: "2026年11月30日（香港）",
     history: [
+      { version: "3.21.1", dateHK: "2026年11月30日", description: "FIT 指標／座標軸／範圍切換轉場，完整原始曲線及選區保留；每秒倒數不觸發轉場。" },
       { version: "3.21.0", dateHK: "2026年11月30日", description: "逐秒曲線新增多指標、時間／距離切換及全樣本範圍統計；完整原始路線與安全匯入流程不變。" },
       {
         version: "3.17.3",

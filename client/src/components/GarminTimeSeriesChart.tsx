@@ -41,6 +41,7 @@ import {
   type ElapsedRange,
 } from "@/lib/garminChartAnalysis";
 import { cn } from "@/lib/utils";
+import { useRunningMotion } from "@/hooks/useRunningMotion";
 
 export interface GarminTimeSeriesChartProps {
   timeSeries: Array<Record<string, unknown>>;
@@ -288,6 +289,10 @@ export default function GarminTimeSeriesChart({
       ? "distance"
       : "time";
   const range = selection ? clampElapsedRange(selection, fullRange) : fullRange;
+  const chartMotionRef = useRunningMotion<HTMLElement>(
+    JSON.stringify([selectedMetrics, requestedAxis, range[0], range[1]]),
+    { selector: '[data-running-motion="chart"]', source: timeSeries }
+  );
   const selectedOptions = METRIC_OPTIONS.filter(option =>
     selectedMetrics.includes(option.key)
   );
@@ -436,6 +441,8 @@ export default function GarminTimeSeriesChart({
 
   return (
     <section
+      ref={chartMotionRef}
+      data-testid="garmin-time-series-studio"
       className={cn(
         "overflow-hidden rounded-3xl border border-border bg-card text-card-foreground shadow-sm",
         className
@@ -508,6 +515,7 @@ export default function GarminTimeSeriesChart({
                   return (
                     <Button
                       key={option.key}
+                      data-testid={`garmin-toggle-${option.key}`}
                       type="button"
                       variant="outline"
                       size="sm"
@@ -555,6 +563,7 @@ export default function GarminTimeSeriesChart({
                 {(["time", "distance"] as const).map(option => (
                   <Button
                     key={option}
+                    data-testid={`garmin-axis-${option}`}
                     type="button"
                     variant="ghost"
                     size="sm"
@@ -643,137 +652,143 @@ export default function GarminTimeSeriesChart({
                   </span>
                 ))}
               </div>
-              {selectedMetrics.length &&
-              hasMetricData &&
-              measuredDisplayCount ? (
-                <ResponsiveContainer width="100%" height={300}>
-                  <ComposedChart
-                    data={chartData}
-                    accessibilityLayer
-                    margin={{ top: 18, right: 8, left: 8, bottom: 10 }}
-                  >
-                    <CartesianGrid
-                      stroke="var(--border)"
-                      strokeDasharray="3 5"
-                      vertical={false}
-                    />
-                    <XAxis
-                      dataKey="axisValue"
-                      type="number"
-                      domain={["dataMin", "dataMax"]}
-                      tickFormatter={axisTick}
-                      minTickGap={38}
-                      tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
-                      axisLine={false}
-                      tickLine={false}
-                      dy={5}
-                    />
-                    {normalizedMode ? (
-                      <YAxis
-                        yAxisId="normalized"
+              <div
+                data-running-motion="chart"
+                data-testid="garmin-time-series-plot"
+              >
+                {selectedMetrics.length &&
+                hasMetricData &&
+                measuredDisplayCount ? (
+                  <ResponsiveContainer width="100%" height={300}>
+                    <ComposedChart
+                      data={chartData}
+                      accessibilityLayer
+                      margin={{ top: 18, right: 8, left: 8, bottom: 10 }}
+                    >
+                      <CartesianGrid
+                        stroke="var(--border)"
+                        strokeDasharray="3 5"
+                        vertical={false}
+                      />
+                      <XAxis
+                        dataKey="axisValue"
                         type="number"
-                        domain={[0, 100]}
-                        ticks={[0, 25, 50, 75, 100]}
-                        width={44}
+                        domain={["dataMin", "dataMax"]}
+                        tickFormatter={axisTick}
+                        minTickGap={38}
+                        tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
                         axisLine={false}
                         tickLine={false}
-                        tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
-                        label={{
-                          value: text("標準化 0–100", "Normalized 0–100"),
-                          angle: -90,
-                          position: "insideLeft",
-                          fontSize: 10,
-                          fill: "var(--muted-foreground)",
-                        }}
+                        dy={5}
                       />
-                    ) : (
-                      selectedOptions.map((option, index) => (
+                      {normalizedMode ? (
                         <YAxis
-                          key={option.key}
-                          yAxisId={option.key}
+                          yAxisId="normalized"
                           type="number"
-                          orientation={index === 0 ? "left" : "right"}
-                          domain={rawMetricDomain(
-                            option.key,
-                            fullSummary[option.key]
-                          )}
-                          reversed={option.key === "pace"}
-                          tickFormatter={(value: number) =>
-                            option.key === "pace"
-                              ? formatElapsed(value)
-                              : `${Math.round(value)}`
-                          }
-                          width={option.key === "pace" ? 65 : 58}
+                          domain={[0, 100]}
+                          ticks={[0, 25, 50, 75, 100]}
+                          width={44}
                           axisLine={false}
                           tickLine={false}
-                          tick={{ fill: option.color, fontSize: 10 }}
+                          tick={{ fill: "var(--muted-foreground)", fontSize: 10 }}
                           label={{
-                            value: `${metricName(option)} (${option.unit})`,
-                            angle: index === 0 ? -90 : 90,
-                            position:
-                              index === 0 ? "insideLeft" : "insideRight",
+                            value: text("標準化 0–100", "Normalized 0–100"),
+                            angle: -90,
+                            position: "insideLeft",
                             fontSize: 10,
-                            fill: option.color,
+                            fill: "var(--muted-foreground)",
                           }}
                         />
-                      ))
-                    )}
-                    <Tooltip<number, string>
-                      content={
-                        <GarminChartTooltip
-                          metrics={selectedOptions}
-                          isZh={isZh}
-                        />
-                      }
-                      filterNull={false}
-                      cursor={{
-                        stroke: "var(--muted-foreground)",
-                        strokeDasharray: "4 4",
-                      }}
-                      isAnimationActive={false}
-                    />
-                    {selectedOptions.map(option => (
-                      <Line
-                        key={option.key}
-                        type="linear"
-                        dataKey={`plot.${option.key}`}
-                        yAxisId={normalizedMode ? "normalized" : option.key}
-                        name={metricName(option)}
-                        stroke={option.color}
-                        strokeWidth={2.2}
-                        dot={(props: {
-                          cx?: number;
-                          cy?: number;
-                          index?: number;
-                          payload?: DisplayPoint;
-                        }) => renderMetricDot(props, option)}
-                        activeDot={{
-                          r: 4,
-                          fill: option.color,
-                          stroke: "var(--card)",
-                          strokeWidth: 2,
+                      ) : (
+                        selectedOptions.map((option, index) => (
+                          <YAxis
+                            key={option.key}
+                            yAxisId={option.key}
+                            type="number"
+                            orientation={index === 0 ? "left" : "right"}
+                            domain={rawMetricDomain(
+                              option.key,
+                              fullSummary[option.key]
+                            )}
+                            reversed={option.key === "pace"}
+                            tickFormatter={(value: number) =>
+                              option.key === "pace"
+                                ? formatElapsed(value)
+                                : `${Math.round(value)}`
+                            }
+                            width={option.key === "pace" ? 65 : 58}
+                            axisLine={false}
+                            tickLine={false}
+                            tick={{ fill: option.color, fontSize: 10 }}
+                            label={{
+                              value: `${metricName(option)} (${option.unit})`,
+                              angle: index === 0 ? -90 : 90,
+                              position:
+                                index === 0 ? "insideLeft" : "insideRight",
+                              fontSize: 10,
+                              fill: option.color,
+                            }}
+                          />
+                        ))
+                      )}
+                      <Tooltip<number, string>
+                        content={
+                          <GarminChartTooltip
+                            metrics={selectedOptions}
+                            isZh={isZh}
+                          />
+                        }
+                        filterNull={false}
+                        cursor={{
+                          stroke: "var(--muted-foreground)",
+                          strokeDasharray: "4 4",
                         }}
-                        connectNulls={false}
                         isAnimationActive={false}
                       />
-                    ))}
-                  </ComposedChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="flex min-h-60 items-center justify-center p-5 text-center text-sm text-muted-foreground">
-                  {!selectedMetrics.length
-                    ? text(
-                        "選擇一項或多項指標開始比較。",
-                        "Select one or more metrics to compare."
-                      )
-                    : text(
-                        "所選區間未有可繪製的指標讀數；可切換指標、時間軸或重設範圍。",
-                        "No plottable readings in this segment. Switch metrics, use time or reset the range."
-                      )}
-                </div>
-              )}
+                      {selectedOptions.map(option => (
+                        <Line
+                          key={option.key}
+                          type="linear"
+                          dataKey={`plot.${option.key}`}
+                          yAxisId={normalizedMode ? "normalized" : option.key}
+                          name={metricName(option)}
+                          stroke={option.color}
+                          strokeWidth={2.2}
+                          dot={(props: {
+                            cx?: number;
+                            cy?: number;
+                            index?: number;
+                            payload?: DisplayPoint;
+                          }) => renderMetricDot(props, option)}
+                          activeDot={{
+                            r: 4,
+                            fill: option.color,
+                            stroke: "var(--card)",
+                            strokeWidth: 2,
+                          }}
+                          connectNulls={false}
+                          isAnimationActive={false}
+                        />
+                      ))}
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="flex min-h-60 items-center justify-center p-5 text-center text-sm text-muted-foreground">
+                    {!selectedMetrics.length
+                      ? text(
+                          "選擇一項或多項指標開始比較。",
+                          "Select one or more metrics to compare."
+                        )
+                      : text(
+                          "所選區間未有可繪製的指標讀數；可切換指標、時間軸或重設範圍。",
+                          "No plottable readings in this segment. Switch metrics, use time or reset the range."
+                        )}
+                  </div>
+                )}
+              </div>
 
               <div
+                data-testid="garmin-time-series-brush"
                 className="mt-1 border-t border-border pt-3"
                 role="group"
                 aria-label={text(
@@ -850,6 +865,7 @@ export default function GarminTimeSeriesChart({
                   type="button"
                   variant="outline"
                   className="h-10 shrink-0 rounded-xl bg-card"
+                  data-testid="garmin-range-reset"
                   disabled={rangeIsFull}
                   onClick={() => setSelection(null)}
                   aria-label={text(
@@ -872,7 +888,14 @@ export default function GarminTimeSeriesChart({
               </p>
             </div>
 
-            <div className="mt-4" aria-live="polite" aria-atomic="true">
+            <div
+              className="mt-4"
+              data-testid="garmin-segment-stats"
+              data-range-start={range[0]}
+              data-range-end={range[1]}
+              aria-live="polite"
+              aria-atomic="true"
+            >
               <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
                 <h4 className="text-sm font-bold">
                   {text("區間統計", "Segment statistics")}{" "}

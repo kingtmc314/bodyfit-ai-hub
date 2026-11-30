@@ -28,6 +28,7 @@ import RunningHistoricalBackfill from "@/components/RunningHistoricalBackfill";
 import RunningAnalyticsStudio from "@/components/RunningAnalyticsStudio";
 import { APP_VERSION } from "@/lib/appMeta";
 import { formatRunningPace, parseSavedRunningPace, runningShoeStatus, runningPBImprovement, filterRunningSelection } from "@/lib/runningStudio";
+import { useRunningMotion } from "@/hooks/useRunningMotion";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const formatPace = formatRunningPace;
@@ -142,6 +143,10 @@ export default function Running() {
   const isZh = i18n.language === 'zh';
   const isOwner = useIsOwner();
   const [activeTab, setActiveTab] = useState("charts");
+  const tabMotionRef = useRunningMotion<HTMLDivElement>(activeTab, {
+    selector: '[data-running-tab][data-state="active"]',
+    afterPresence: true,
+  });
   const [analysisSelection, setAnalysisSelection] = useState<Array<Record<string, unknown>> | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
   const [logView, setLogView] = useState<"cards" | "table">("cards");
@@ -652,7 +657,7 @@ export default function Running() {
 
   // ─── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="running-studio mx-auto max-w-7xl space-y-5 p-3 text-foreground sm:p-5 md:p-6">
+    <div ref={tabMotionRef} data-testid="running-motion-root" className="running-studio mx-auto max-w-7xl space-y-5 p-3 text-foreground sm:p-5 md:p-6">
       <header className="running-studio-hero rounded-3xl border border-slate-200/80 bg-card p-4 text-card-foreground shadow-sm dark:border-slate-700/60 sm:p-6" data-running-studio="header">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
@@ -692,7 +697,7 @@ export default function Running() {
           </TabsList>
         </div>
 
-        <TabsContent value="charts" className="space-y-5">
+        <TabsContent value="charts" data-running-tab="charts" data-running-motion="tab" data-testid="running-tab-panel-charts" className="space-y-5">
           <RunningAnalyticsStudio logs={logs} isZh={isZh} isLoading={historyLoading} total={analyticsTotal} error={analyticsQuery.error?.message ?? (!historyLoading && analyticsTotal != null && logs.length !== analyticsTotal ? (isZh ? "歷史筆數在讀取期間變動，請重新載入。" : "History changed during loading. Please reload.") : undefined)} onOpenRun={setDetailId} onShowRecords={showSelectedRecords} restingHeartRate={restingHr ?? undefined} maximumHeartRate={maxHrForZones} />
           {analyticsQuery.isError && <Button variant="outline" onClick={() => void analyticsQuery.refetch()}><RotateCcw className="h-4 w-4" />{isZh ? "重新讀取完整歷史" : "Reload full history"}</Button>}
           <details className="rounded-2xl border border-border bg-card p-4"><summary className="cursor-pointer text-sm font-semibold">{isZh ? "心率訓練區間參考" : "Heart-rate training zone reference"}</summary><p className="mt-2 text-xs text-muted-foreground">{isZh ? "參考區間不是實測停留時間；最新靜息心率與全歷史最高心率只用於此參考。" : "Reference bands are not measured time-in-zone; they use the latest resting HR and all-time observed maximum."}{!maxHrData?.maxHr && !latestHr?.highHr && (isZh ? "目前最大心率使用原有預設202 bpm，非實測。" : "Maximum HR currently uses the existing default 202 bpm, not a measurement.")}</p>
@@ -718,12 +723,12 @@ export default function Running() {
           </details>
         </TabsContent>
 
-        <TabsContent value="garmin-health" className="space-y-5">
+        <TabsContent value="garmin-health" data-running-tab="garmin-health" data-running-motion="tab" data-testid="running-tab-panel-garmin-health" className="space-y-5">
           <GarminHealthBriefing data={garminHealthBrief} isLoading={isGarminHealthBriefLoading} />
         </TabsContent>
 
         {/* Log tab */}
-        <TabsContent value="log" className="space-y-3">
+        <TabsContent value="log" data-running-tab="log" data-running-motion="tab" data-testid="running-tab-panel-log" className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-border bg-card p-4"><div><p className="text-[11px] font-bold uppercase tracking-[0.16em] text-teal-700 dark:text-teal-300">RUN HISTORY</p><h2 className="mt-1 text-xl font-bold">{isZh ? "訓練日誌" : "Your training journal"}</h2><p className="mt-1 text-xs text-muted-foreground">{isZh ? "完整歷史紀錄，點選查看動態、天氣與原始 FIT。" : "Open a run for dynamics, weather and original FIT data."}</p></div><div className="flex gap-1 rounded-xl bg-muted p-1"><Button size="sm" variant={logView === "cards" ? "secondary" : "ghost"} onClick={() => setLogView("cards")} aria-label={isZh ? "卡片檢視" : "Card view"}><LayoutGrid className="h-4 w-4" /></Button><Button size="sm" variant={logView === "table" ? "secondary" : "ghost"} onClick={() => setLogView("table")} aria-label={isZh ? "表格檢視" : "Table view"}><List className="h-4 w-4" /></Button></div></div>
           {analysisSelection !== null && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-500/25 bg-teal-500/5 p-3 text-xs"><span>{isZh ? "分析篩選結果" : "Analytics selection"} · {analysisSelection.length} {isZh ? "筆（按下查看時的範圍）" : "runs (selected view)"}</span><Button variant="ghost" size="sm" onClick={() => { setAnalysisSelection(null); setLogPage(1); }}>{isZh ? "返回全部紀錄" : "Return to all runs"}<RotateCcw className="h-3.5 w-3.5" /></Button></div>}
           {isOwner && <details className="rounded-xl border border-border bg-card p-3"><summary className="cursor-pointer text-xs font-medium text-muted-foreground">{isZh ? "歷史資料工具：路線／天氣回填" : "History tools: route / weather backfill"}</summary><div className="mt-3"><RunningHistoricalBackfill /></div></details>}
@@ -889,7 +894,7 @@ export default function Running() {
         </TabsContent>
 
         {/* Shoe Locker tab */}
-        <TabsContent value="shoes" className="space-y-4">
+        <TabsContent value="shoes" data-running-tab="shoes" data-running-motion="tab" data-testid="running-tab-panel-shoes" className="space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <h3 className="font-semibold text-foreground flex items-center gap-2">
               <Footprints className="w-4 h-4 text-orange-500" />
@@ -1072,7 +1077,7 @@ export default function Running() {
         </TabsContent>
 
         {/* Race Events tab */}
-        <TabsContent value="races" className="space-y-5">
+        <TabsContent value="races" data-running-tab="races" data-running-motion="tab" data-testid="running-tab-panel-races" className="space-y-5">
       {/* Next Race countdown */}
       {nextRace && (() => {
         const raceDate = new Date(nextRace.date + 'T00:00:00+08:00');
@@ -1504,7 +1509,7 @@ export default function Running() {
         </TabsContent>
 
         {/* AI Coach tab */}
-        <TabsContent value="ai" className="space-y-4">
+        <TabsContent value="ai" data-running-tab="ai" data-running-motion="tab" data-testid="running-tab-panel-ai" className="space-y-4">
           <div className="bg-card border border-border rounded-2xl p-5 shadow-sm">
             <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
               <div>
@@ -1654,7 +1659,7 @@ export default function Running() {
           </div>
         </TabsContent>
 
-        <TabsContent value="lab" className="space-y-4">
+        <TabsContent value="lab" data-running-tab="lab" data-running-motion="tab" data-testid="running-tab-panel-lab" className="space-y-4">
           <RunningEnergyLab
             maxHeartRate={labPersonalization?.maxHeartRate ?? (maxHrForZones || undefined)}
             restingHeartRate={labPersonalization?.restingHeartRate ?? (restingHr || undefined)}

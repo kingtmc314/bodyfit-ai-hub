@@ -78,12 +78,19 @@ export default function RunningContextReadinessPanel({
       ) : (
         <>
           <p className="mt-2 text-xs leading-6 text-slate-400">
-            範圍：截至香港 {readiness.asOfHK} 之前，完整已載入的選中可比組別；
+            範圍：截至香港 {readiness.asOfHK} 之前，目前已載入的選中可比組別；
             {evidenceLabels[readiness.evidenceState]}。 歷史完整性：
             {readiness.historyComplete ? "後端確認完整" : "未完整"}。 合資格跑步{" "}
             {readiness.eligibleRows} 次／{readiness.eligibleDays}{" "}
             個香港日期；不是全域健康紀錄或本頁證據筆數。
           </p>
+          {!readiness.eligibleRows || !readiness.eligibleDays ? (
+            <div role="status" data-testid="context-readiness-empty" className="mt-4 rounded-xl border border-amber-300/20 bg-amber-300/[0.06] p-4 text-sm leading-6 text-amber-100">
+              <p className="font-semibold">先選擇有相近歷史的驗算距離</p>
+              <p className="mt-2 text-xs text-slate-300">目前沒有合資格跑步可評估睡眠或心率配對。這不是健康紀錄遺失，也不能解讀成「缺失 0 筆」或「再新增 10 筆便足夠」。選好可比組別後，才會顯示有效配對及實際缺額。</p>
+              <p className="mt-2 text-xs text-slate-400">歷史未讀完整或候選跑步未通過有效配速／時間驗證時，也不推定因子已齊全。校正仍未啟用。</p>
+            </div>
+          ) : <>
           <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
             <FactorCard
               title="跑前睡眠"
@@ -96,6 +103,9 @@ export default function RunningContextReadinessPanel({
               thresholds={readiness.thresholds}
             />
           </div>
+          <p className="mt-3 text-xs leading-6 text-amber-100" data-testid="context-readiness-next-step">{readiness.sleepDateConvention === "unknown" ? "睡眠日期含義尚未確認：先核對現有紀錄日期是否代表起床日，再決定是否勾選確認；不用為了達標新增或改寫紀錄。" : "已確認起床日期；仍須核對實際醒來時間早於跑步開始。"} 心率因子不是跑中心跳：每次靜息量測須在之前 {readiness.thresholds.restingHrLookbackDays} 日內，有至少 {readiness.thresholds.minimumEarlierRestingHrDays} 個更早、同來源／類型的基準日。</p>
+          <details className="mt-4" data-testid="context-readiness-details">
+          <summary className="min-h-11 cursor-pointer rounded-xl border border-white/10 bg-white/[0.035] px-4 py-3 text-xs font-semibold text-cyan-200">查看模型驗證條件、心率基準及技術細節</summary>
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <DayCard title="合資格訓練日" gate={readiness.training}>
               最新模型實際訓練 {readiness.training.latestModelDays}{" "}
@@ -211,6 +221,8 @@ export default function RunningContextReadinessPanel({
             />
             <ServerReasons reasons={readiness.notes} label="後端計數說明" />
           </div>
+          </details>
+          </>}
         </>
       )}
     </section>
@@ -248,6 +260,10 @@ function FactorCard({
         required={thresholds.minimumFeatureObservedDays}
         unit="日"
       />
+      <p className="mt-3 text-xs leading-6 text-amber-100">{factor.observedDayDeficit > 0 ? `此因子仍欠 ${factor.observedDayDeficit} 個合資格配對日；不是欠 ${factor.observedDayDeficit} 筆全域健康紀錄，也不代表補足後必定可校正。` : "觀測日數已達最低門檻；仍須通過有效變化、配對及留出驗證，並非自動校正。"}</p>
+      <details className="mt-2" data-testid={`context-factor-details-${factor.feature}`}>
+      <summary className="min-h-10 cursor-pointer py-2 text-xs font-medium text-slate-300">查看配對缺失與入模門檻</summary>
+      <p className="text-xs leading-6 text-slate-400">以下「缺失」只在本組合資格跑步中計數；樣本／日數缺額則與模型最低門檻比較，兩者不是同一數字。</p>
       <p className="mt-3 text-xs leading-6 text-slate-400">
         缺失 {factor.missingRows} 筆／{factor.missingDays} 個香港跑步日；無效{" "}
         {factor.invalidRows} 筆。 變化核驗：{varianceStatus}；訓練標準差{" "}
@@ -264,6 +280,7 @@ function FactorCard({
         日（條件式下限，非新增原始紀錄保證）。
       </p>
       <ServerReasons reasons={factor.blockers} />
+      </details>
     </div>
   );
 }

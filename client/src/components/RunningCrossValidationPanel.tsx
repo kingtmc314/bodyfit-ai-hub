@@ -12,6 +12,7 @@ import {
   YAxis,
 } from "recharts";
 import { trpc } from "@/lib/trpc";
+import { formatHKDateTime } from "@/lib/hkTime";
 import type {
   ContextErrorMetrics,
   ContextEvidenceRow,
@@ -40,10 +41,15 @@ const numberLabel = (
   digits = 1
 ) => (finite(value) ? `${value.toFixed(digits)}${unit}` : "未有資料");
 const dateLabel = (date: string | null) => date?.trim() || "日期未知";
+const reportTimeISO = (value: string) => /(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : `${value.replace(" ", "T")}+08:00`;
 const paceBasisLabel = (basis: ContextPaceBasis) =>
   basis === "continuous-moving" ? "連續移動配速" : "摘要配速";
-const groupLabel = (group: ContextGroup) =>
-  `${group.runType} ／ ${group.routeType} ／ ${paceBasisLabel(group.paceBasis)} · ${group.count} 次 · ${group.minDistanceKm}–${group.maxDistanceKm} km`;
+const typeLabels: Record<string, string> = { easy: "輕鬆跑", tempo: "節奏跑", recovery: "恢復跑", long: "長距離跑", steady: "穩定跑" };
+const routeLabels: Record<string, string> = { road: "公路", track: "跑道", treadmill: "跑步機", flat: "平坦", rolling: "起伏", hilly: "多坡" };
+const groupLabel = (group: ContextGroup) => {
+  const route = group.routeType.split("/").map((part, index) => part.trim() === "unknown" ? index === 0 ? "路面未標記" : "坡度未核對" : routeLabels[part.trim()] ?? part.trim()).join(" ／ ");
+  return `${typeLabels[group.runType] ?? group.runType} ／ ${route} ／ ${paceBasisLabel(group.paceBasis)} · ${group.count} 次全組歷史 · ${group.minDistanceKm}–${group.maxDistanceKm} km`;
+};
 const paceLabel = (pace: number | null | undefined) => {
   if (!finite(pace) || pace <= 0) return "未有資料";
   const seconds = Math.round(pace);
@@ -161,7 +167,7 @@ export default function RunningCrossValidationPanel(
           ；修改後會重新讀取並驗證，不沿用上一組誤差或估算。
         </p>
       </div>
-      {weatherKey !== settledWeatherKey ? <p role="status" className="p-5 text-sm text-slate-300">等待天氣設定穩定再驗算；不沿用舊估算。</p> : <ContextQuery key={selectionKey} input={input} onGroupChange={setGroupKey} />}
+      {weatherKey !== settledWeatherKey ? <p role="status" className="p-5 text-sm text-slate-300">等待天氣設定穩定再驗算；不沿用舊估算。</p> : <ContextQuery key={selectionKey} input={input} onGroupChange={setGroupKey} onDistanceChange={setValidationDistance} />}
       <div className="border-t border-white/10 bg-slate-900/50 px-5 py-4 text-xs leading-6 text-slate-400 sm:px-7">
         <p>
           每個香港日期整天留出，只用更早日期訓練；同一天的跑步不互相訓練。同日只有日期、未能證明在跑前取得的健康資料會排除，不使用未來資料。
@@ -178,9 +184,11 @@ export default function RunningCrossValidationPanel(
 function ContextQuery({
   input,
   onGroupChange,
+  onDistanceChange,
 }: {
   input: ContextQueryInput;
   onGroupChange: (key: string | undefined) => void;
+  onDistanceChange: (distance: number) => void;
 }) {
   const selectId = useId();
   const query = trpc.running.getCrossValidation.useQuery(input, {
@@ -256,7 +264,7 @@ function ContextQuery({
           正在載入目前組別與情境的驗證；不沿用舊估算。
         </p>
       ) : report ? (
-        <ReportView report={report} />
+        <ReportView report={report} onDistanceChange={onDistanceChange} />
       ) : (
         <div role="status" className="py-5 text-sm text-slate-400">
           <p>尚未取得驗證回報；不把空白資料視作 0，也不產生參考配速。</p>
@@ -273,7 +281,7 @@ function ContextQuery({
   );
 }
 
-function ReportView({ report }: { report: RunningContextReport }) {
+function ReportView({ report, onDistanceChange }: { report: RunningContextReport; onDistanceChange: (distance: number) => void }) {
   const [useCorrection, setUseCorrection] = useState(true);
   const [page, setPage] = useState(0);
   const correctionId = useId();
@@ -324,6 +332,18 @@ function ReportView({ report }: { report: RunningContextReport }) {
             ? "歷史讀取完整（後端回報）。"
             : "歷史讀取未完整，不能視作全部歷史。"}
         </p>
+        {report.selection && <div className="mt-3 rounded-xl border border-cyan-300/15 bg-slate-950/40 p-3" data-testid="context-selection-diagnostics">
+          <p className="text-sm font-semibold text-cyan-100">目前驗算 {report.targetDistanceKm} km · {report.coverage.selectedRuns} 次相近候選跑步</p>
+          <p className="mt-1 text-xs leading-6 text-slate-300">只取距離比例相差不超過 15%：{report.selection.distanceRangeKm.map(value => value.toFixed(3)).join("–")} km，且早於香港 {report.readiness?.asOfHK ?? "回報日期"}。全組 {report.selection.selectedGroupHistoricalRows} 次歷史不等於本次候選數。</p>
+          <p className="mt-1 text-xs leading-6 text-slate-400">排除：距離不相近 {report.selection.outsideDistanceRows} 次；相近但屬本日／未來 {report.selection.onOrAfterCutoffRows} 次。候選仍須通過有效配速、連續性及資料核驗。</p>
+          {!report.coverage.selectedRuns && <p role="status" className="mt-2 text-xs leading-6 text-amber-100" data-testid="context-no-distance-matches">目前距離沒有可比跑步，不是睡眠或心率紀錄消失。衝刺／競速模擬不等於穩定訓練配速驗算；可在下方選擇有相近歷史的距離，上方能量模擬不會被改動。</p>}
+          {!!report.selection.suggestedDistances.length && <div className="mt-3">
+            <p className="text-xs text-slate-300">可查看的距離（沿用目前選組方式；候選仍須核驗，不代表模型已啟用）：</p>
+            <div className="mt-2 flex flex-wrap gap-2">{report.selection.suggestedDistances.map(candidate => <button key={candidate.distanceKm} type="button" className={buttonClass} data-testid={`context-suggest-distance-${candidate.distanceKm}`} onClick={() => onDistanceChange(candidate.distanceKm)}>{candidate.distanceKm} km · {candidate.candidateRuns} 次／{candidate.candidateDays} 日</button>)}</div>
+          </div>}
+        </div>}
+        <details className="mt-3" data-testid="context-coverage-details">
+        <summary className="min-h-10 cursor-pointer py-2 text-xs font-semibold text-cyan-200">查看已連結資料、組別與回報時間</summary>
         <p className="text-xs leading-6 text-slate-300">
           選中可比跑步 {report.coverage.selectedRuns} 次；已連結氣溫{" "}
           {report.coverage.temperature} 次、濕度 {report.coverage.humidity}{" "}
@@ -336,7 +356,7 @@ function ReportView({ report }: { report: RunningContextReport }) {
           {report.selectedGroup
             ? groupLabel(report.selectedGroup)
             : "未有可比組別"}{" "}
-          · 回報時間（香港）：{dateLabel(report.generatedAtHK)}
+          · 回報時間（香港）：<time data-context-report-time data-original-value={report.generatedAtHK} dateTime={reportTimeISO(report.generatedAtHK)}>{formatHKDateTime(reportTimeISO(report.generatedAtHK)) || "時間未知"}</time>
         </p>
         {report.coverage.priorDateSleepProxy > 0 && (
           <p
@@ -347,6 +367,7 @@ function ReportView({ report }: { report: RunningContextReport }) {
             次：睡眠記錄日期未必是醒來日期，不可當作已確認跑前／前一晚睡眠，配對時間具有不確定性。
           </p>
         )}
+        </details>
       </div>
 
       <RunningContextReadinessPanel readiness={report.readiness} />

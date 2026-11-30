@@ -544,3 +544,24 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media (prefers-reduced-motion: reduce) {
   .running-studio *, .running-entry-dialog * { animation: none !important; transition-duration: 0s !important; }
 }
+
+/* Running motion is WAAPI enhancement-only: no hidden initial pose or exit layer.
+   Input markers also keep existing CSS control feedback immediate for keyboard. */
+:is([data-testid="running-motion-root"], [data-testid="running-analytics-studio"], [data-testid="garmin-time-series-studio"])[data-motion-input="keyboard"] :is(button, select, input, [role="tab"]) {
+  transition-duration: 0s !important;
+}
+:is([data-testid="running-motion-root"], [data-testid="running-analytics-studio"], [data-testid="garmin-time-series-studio"])[data-motion-input="keyboard"] button:active {
+  transform: none !important;
+}
+[data-running-motion="chart"] .recharts-tooltip-wrapper {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is([data-testid="running-analytics-studio"], [data-testid="garmin-time-series-studio"]) * {
+    animation: none !important;
+    transition-duration: 0s !important;
+  }
+  :is(.running-studio, [data-testid="running-analytics-studio"], [data-testid="garmin-time-series-studio"]) button:active {
+    transform: none !important;
+  }
+}

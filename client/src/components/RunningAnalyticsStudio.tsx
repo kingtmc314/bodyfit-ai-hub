@@ -1,4 +1,5 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
+import { useRunningMotion } from "@/hooks/useRunningMotion";
 import {
   Activity,
   ArrowUpRight,
@@ -197,6 +198,11 @@ export default function RunningAnalyticsStudio({
   const [metrics, setMetrics] = useState<TrendMetric[]>(["distance", "pace"]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [detailsRunId, setDetailsRunId] = useState("");
+  const chartMotionRef = useRunningMotion<HTMLElement>(
+    JSON.stringify({ filters, metrics }),
+    { selector: '[data-running-motion="chart"]', source: logs }
+  );
+  const advancedMotionRef = useRunningMotion<HTMLDivElement>(advancedOpen);
   const today = todayHKString();
   const normalizedRuns = useMemo(() => logs.map(normalizeRun), [logs]);
   const selected = useMemo(
@@ -447,7 +453,13 @@ export default function RunningAnalyticsStudio({
         note={`${sampleCount}/${selected.length} ${t("次有有效紀錄", "runs with recorded values")} · ${key === "pace" ? "min/km · " : ""}${t("下界包含，上界不包含", "Lower inclusive, upper exclusive")}${key === "heartRate" ? t("；不是心率區間停留時間", "; not time in HR zones") : ""}`}
       >
         {sampleCount > 0 ? (
-          <div className="min-w-0" role="img" aria-label={title}>
+          <div
+            className="min-w-0"
+            data-running-motion="chart"
+            data-testid={`analytics-plot-${key}`}
+            role="img"
+            aria-label={title}
+          >
             <ResponsiveContainer width="100%" height={185}>
               <BarChart
                 data={bins}
@@ -473,6 +485,7 @@ export default function RunningAnalyticsStudio({
                   tickLine={false}
                 />
                 <Tooltip
+                  isAnimationActive={false}
                   cursor={{ fill: "var(--muted)", opacity: 0.5 }}
                   contentStyle={{
                     background: "var(--popover)",
@@ -526,6 +539,7 @@ export default function RunningAnalyticsStudio({
 
   return (
     <section
+      ref={chartMotionRef}
       aria-labelledby={headingId}
       aria-busy={isLoading}
       data-running-analytics="studio"
@@ -693,7 +707,9 @@ export default function RunningAnalyticsStudio({
           </button>
         </div>
         <div
+          ref={advancedMotionRef}
           id={advancedId}
+          data-running-motion="filters"
           data-testid="analytics-advanced-filters"
           hidden={!advancedOpen}
         >
@@ -1002,6 +1018,8 @@ export default function RunningAnalyticsStudio({
         {plottedRuns.length > 0 ? (
           <div
             className="mt-4 min-w-0"
+            data-running-motion="chart"
+            data-testid="analytics-plot-trend"
             role="img"
             aria-label={t("所選每次跑步趨勢圖", "Selected run trend chart")}
           >
@@ -1080,6 +1098,7 @@ export default function RunningAnalyticsStudio({
                   ))
                 )}
                 <Tooltip
+                  isAnimationActive={false}
                   filterNull={false}
                   content={
                     <RunTooltip
@@ -1249,6 +1268,8 @@ export default function RunningAnalyticsStudio({
         >
           {months.some(month => month.distance !== null) ? (
             <div
+              data-running-motion="chart"
+              data-testid="analytics-plot-monthly"
               role="img"
               aria-label={t("每月累積距離圖", "Monthly distance chart")}
             >
@@ -1283,6 +1304,7 @@ export default function RunningAnalyticsStudio({
                     }}
                   />
                   <Tooltip
+                    isAnimationActive={false}
                     cursor={{ fill: "var(--muted)", opacity: 0.5 }}
                     contentStyle={{
                       background: "var(--popover)",
@@ -1344,6 +1366,8 @@ export default function RunningAnalyticsStudio({
         >
           {shoes.some(shoe => shoe.distance !== null) ? (
             <div
+              data-running-motion="chart"
+              data-testid="analytics-plot-shoes"
               role="img"
               aria-label={t("跑鞋累積距離圖", "Shoe distance chart")}
             >
@@ -1383,6 +1407,7 @@ export default function RunningAnalyticsStudio({
                     tickLine={false}
                   />
                   <Tooltip
+                    isAnimationActive={false}
                     cursor={{ fill: "var(--muted)", opacity: 0.5 }}
                     contentStyle={{
                       background: "var(--popover)",

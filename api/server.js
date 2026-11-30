@@ -5208,6 +5208,26 @@ function buildRunningContextReport(dataset, input, asOfHK = todayHK(), currentTi
   const defaultGroup = [...prepared.groups].sort((a, b) => (prepared.byGroup.get(b.key)?.filter((e) => near(e.input.distanceKm)).length ?? 0) - (prepared.byGroup.get(a.key)?.filter((e) => near(e.input.distanceKm)).length ?? 0))[0] ?? null;
   const selectedGroup = input.groupKey ? prepared.groups.find((g) => g.key === input.groupKey) ?? null : defaultGroup;
   const selected = selectedGroup ? (prepared.byGroup.get(selectedGroup.key) ?? []).filter((e) => near(e.input.distanceKm) && e.input.hkDate < asOfHK) : [];
+  const groupEntries = selectedGroup ? prepared.byGroup.get(selectedGroup.key) ?? [] : [];
+  const suggestedDistances = [3, 5, 6, 10].map((distanceKm) => {
+    const candidates = (input.groupKey ? selectedGroup ? [selectedGroup] : [] : prepared.groups).map((group) => {
+      const rows2 = Array.from(new Map((prepared.byGroup.get(group.key) ?? []).filter((e) => e.input.hkDate < asOfHK && !e.input.hasMaterialPauses && Math.max(e.input.distanceKm, distanceKm) / Math.min(e.input.distanceKm, distanceKm) <= 1.15).map((e) => [e.input.id, e])).values());
+      return { distanceKm, candidateRuns: rows2.length, candidateDays: new Set(rows2.map((e) => e.input.hkDate)).size };
+    });
+    const groupOrder = input.groupKey ? selectedGroup ? [selectedGroup] : [] : [...prepared.groups].sort((a, b) => {
+      const count = (key) => (prepared.byGroup.get(key) ?? []).filter((e) => Math.max(e.input.distanceKm, distanceKm) / Math.min(e.input.distanceKm, distanceKm) <= 1.15).length;
+      return count(b.key) - count(a.key);
+    });
+    const candidateIndex = groupOrder.length ? input.groupKey ? 0 : prepared.groups.findIndex((g) => g.key === groupOrder[0].key) : -1;
+    return candidates[candidateIndex] ?? { distanceKm, candidateRuns: 0, candidateDays: 0 };
+  }).filter((candidate) => candidate.candidateRuns > 0);
+  const selection = {
+    distanceRangeKm: [input.targetDistanceKm / 1.15, input.targetDistanceKm * 1.15],
+    selectedGroupHistoricalRows: groupEntries.length,
+    outsideDistanceRows: groupEntries.filter((e) => !near(e.input.distanceKm)).length,
+    onOrAfterCutoffRows: groupEntries.filter((e) => near(e.input.distanceKm) && e.input.hkDate >= asOfHK).length,
+    suggestedDistances
+  };
   const current = matchRunningPreRunContext(
     { id: "current-query", HKdate: asOfHK, startTimestamp: currentTimestamp },
     dataset.sleepRows,
@@ -5322,6 +5342,7 @@ function buildRunningContextReport(dataset, input, asOfHK = todayHK(), currentTi
     },
     rows: rows.slice(0, 200),
     limitations,
+    selection,
     readiness: buildRunningContextReadiness({
       full,
       commonHeldOut: intersection,
